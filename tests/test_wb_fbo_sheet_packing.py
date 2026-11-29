@@ -1378,7 +1378,7 @@ def test_update_transfer_number_after_create(db_url: str, tmp_path) -> None:
     assert stored.transfer_number == ""
 
 
-def test_fill_boxes_xlsx_keeps_original_and_writes_scanned_in_free_column() -> None:
+def test_fill_boxes_xlsx_writes_picked_barcode_to_product_column() -> None:
     original = _boxes_xlsx(count=1)
     boxes = parse_boxes_xlsx(original)
     filled = fill_boxes_xlsx(
@@ -1393,17 +1393,17 @@ def test_fill_boxes_xlsx_keeps_original_and_writes_scanned_in_free_column() -> N
         ],
     )
     parsed = parse_boxes_xlsx(filled)
-    assert parsed[0].product_barcode == "4673746970607"
+    assert parsed[0].product_barcode == "BOX-SS958-100"
     assert parsed[0].qty == 10
     wb = load_workbook(BytesIO(filled), data_only=True)
     try:
         headers = [str(item or "") for item in next(wb.active.iter_rows(min_row=1, max_row=1, values_only=True))]
         assert "Баркод товара" in headers
-        assert "Отсканированный ШК" in headers
-        extra = headers.index("Отсканированный ШК") + 1
+        assert "ШК из задания" in headers
+        extra = headers.index("ШК из задания") + 1
         orig_col = headers.index("Баркод товара") + 1
-        assert wb.active.cell(2, orig_col).value == "4673746970607"
-        assert wb.active.cell(2, extra).value == "BOX-SS958-100"
+        assert wb.active.cell(2, orig_col).value == "BOX-SS958-100"
+        assert wb.active.cell(2, extra).value == "4673746970607"
     finally:
         wb.close()
 
@@ -1450,15 +1450,15 @@ def test_assign_records_scanned_barcode_from_resolve(db_url: str, tmp_path) -> N
     downloaded = client.get(f"/api/warehouse/marketplaces/wb-fbo-new/jobs/{job_id}/boxes.xlsx")
     assert downloaded.status_code == 200, downloaded.text
     parsed = parse_boxes_xlsx(downloaded.content)
-    assert parsed[0].product_barcode == "4673746970607"
+    assert parsed[0].product_barcode == "BOX-SS958-100"
     assert parsed[0].qty == 10
     wb = load_workbook(BytesIO(downloaded.content), data_only=True)
     try:
         headers = [str(item or "") for item in next(wb.active.iter_rows(min_row=1, max_row=1, values_only=True))]
-        extra = headers.index("Отсканированный ШК") + 1
+        extra = headers.index("ШК из задания") + 1
         orig_col = headers.index("Баркод товара") + 1
-        assert wb.active.cell(2, orig_col).value == "4673746970607"
-        assert wb.active.cell(2, extra).value == "BOX-SS958-100"
+        assert wb.active.cell(2, orig_col).value == "BOX-SS958-100"
+        assert wb.active.cell(2, extra).value == "4673746970607"
     finally:
         wb.close()
 
@@ -1501,7 +1501,7 @@ def test_assign_same_barcode_does_not_add_scanned_column(db_url: str, tmp_path) 
     wb = load_workbook(BytesIO(downloaded.content), data_only=True)
     try:
         headers = [str(item or "") for item in next(wb.active.iter_rows(min_row=1, max_row=1, values_only=True))]
-        assert "Отсканированный ШК" not in headers
+        assert "ШК из задания" not in headers
         orig_col = headers.index("Баркод товара") + 1
         assert wb.active.cell(2, orig_col).value == "4673746970607"
     finally:
