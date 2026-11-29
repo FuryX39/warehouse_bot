@@ -31,7 +31,7 @@ _BOX_HEADERS = {
     "шк короба для печати в стороннем сервисе": "package_code",
 }
 
-_SCANNED_HEADER = "ШК из задания"
+_FACT_HEADER = "Факт шк"
 
 
 def _norm_header(raw: object) -> str:
@@ -338,18 +338,31 @@ def _picked_barcode(item: dict[str, Any]) -> str:
     return cell_text(item.get("product_barcode"))
 
 
-def _first_free_columns(ws, used: set[int], count: int) -> list[int]:
-    found: list[int] = []
-    col = 1
-    limit = max(int(ws.max_column or 1), max(used) if used else 1) + count + 8
-    while len(found) < count and col <= limit:
-        if col not in used:
-            header = cell_text(ws.cell(1, col).value)
-            fold = header.casefold()
-            if not header or fold.startswith("отсканированный") or fold.startswith("шк из задания"):
-                found.append(col)
-        col += 1
-    return found
+def _header_col(ws, name: str) -> int | None:
+    fold = name.casefold()
+    for col in range(1, int(ws.max_column or 1) + 1):
+        if cell_text(ws.cell(1, col).value).casefold() == fold:
+            return col
+    return None
+
+
+def _shift_col(col: int | None, insert_at: int) -> int | None:
+    if col is None:
+        return None
+    return col + 1 if col >= insert_at else col
+
+
+def _ensure_fact_column(ws, box_col: int) -> tuple[int, bool]:
+    existing = _header_col(ws, _FACT_HEADER)
+    if existing is not None:
+        return existing, False
+    insert_at = box_col + 1
+    ws.insert_cols(insert_at)
+    header_cell = ws.cell(1, insert_at)
+    header_cell.value = _FACT_HEADER
+    header_cell.number_format = "@"
+    ws.column_dimensions[get_column_letter(insert_at)].width = 18
+    return insert_at, True
 
 
 def _write_product_qty(
@@ -360,26 +373,23 @@ def _write_product_qty(
     item: dict[str, Any],
     *,
     expiry_col: int | None = None,
-    scanned_cols: list[int] | None = None,
+    fact_col: int | None = None,
 ) -> None:
     original = cell_text(item.get("product_barcode"))
-    barcode = _picked_barcode(item)
     qty = int(item.get("item_qty") or item.get("quantity") or item.get("qty") or 0)
     barcode_cell = ws.cell(row_idx, barcode_col)
     qty_cell = ws.cell(row_idx, qty_col)
     barcode_cell.number_format = "@"
-    barcode_cell.value = barcode
-    qty_cell.value = qty if barcode and qty > 0 else 0
+    barcode_cell.value = original
+    qty_cell.value = qty if original and qty > 0 else 0
     if expiry_col:
         expiry_cell = ws.cell(row_idx, expiry_col)
         expiry_cell.number_format = "@"
-        expiry_cell.value = cell_text(item.get("expiry")) if barcode else ""
-    if scanned_cols:
-        extra = original if original.casefold() != barcode.casefold() else ""
-        for offset, col in enumerate(scanned_cols):
-            cell = ws.cell(row_idx, col)
-            cell.number_format = "@"
-            cell.value = extra if offset == 0 else ""
+        expiry_cell.value = cell_text(item.get("expiry")) if original else ""
+    if fact_col:
+        fact_cell = ws.cell(row_idx, fact_col)
+        fact_cell.number_format = "@"
+        fact_cell.value = _picked_barcode(item) if original else ""
 
 
 def fill_boxes_xlsx(
@@ -388,8 +398,8 @@ def fill_boxes_xlsx(
 ) -> bytes:
     """Пишет «Баркод товара», «Кол-во товаров» и «Срок годности» в исходный шаблон WB.
 
-    В «Баркод товара» — фактически пикнутый ШК, если он отличается от кода в задании.
-    Исходный код тогда уходит в свободную колонку «ШК из задания».
+    «Баркод товара» — исходный ШК из задания. Фактически пикнутый — колонка «Факт шк»
+    сразу после «ШК короба».
     Несколько артикулов на одно грузоместо — отдельные строки с тем же «ШК короба».
     """
     if not original:
@@ -408,16 +418,13 @@ def fill_boxes_xlsx(
     qty_col = cols["qty"] + 1
     box_col = cols["box_id"] + 1
     expiry_col = cols["expiry"] + 1 if "expiry" in cols else None
-    used_cols = {index + 1 for index in cols.values()}
-    extra_needed = 1 if any(
-        _scanned_codes_for_item(line) for lines in grouped.values() for line in lines
-    ) else 0
-    scanned_cols = _first_free_columns(ws, used_cols, extra_needed) if extra_needed else []
-    for offset, col in enumerate(scanned_cols):
-        header_cell = ws.cell(1, col)
-        if not cell_text(header_cell.value):
-            header_cell.value = _SCANNED_HEADER if offset == 0 else f"{_SCANNED_HEADER} {offset + 1}"
-            header_cell.number_format = "@"
+    fact_col, inserted = _ensure_fact_column(ws, box_col)
+    if inserted:
+        insert_at = box_col + 1
+        barcode_col = _shift_col(barcode_col, insert_at) or barcode_col
+        qty_col = _shift_col(qty_col, insert_at) or qty_col
+        box_col = _shift_col(box_col, insert_at) or box_col
+        expiry_col = _shift_col(expiry_col, insert_at)
     extras: list[tuple[int, list[dict[str, Any]]]] = []
     max_row = int(ws.max_row or 1)
     for row_idx in range(2, max_row + 1):
@@ -433,7 +440,7 @@ def fill_boxes_xlsx(
             qty_col,
             lines[0],
             expiry_col=expiry_col,
-            scanned_cols=scanned_cols,
+            fact_col=fact_col,
         )
         if len(lines) > 1:
             extras.append((row_idx, lines[1:]))
@@ -449,7 +456,7 @@ def fill_boxes_xlsx(
                 qty_col,
                 line,
                 expiry_col=expiry_col,
-                scanned_cols=scanned_cols,
+                fact_col=fact_col,
             )
     buf = io.BytesIO()
     wb.save(buf)
