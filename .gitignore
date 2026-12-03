@@ -81,6 +81,10 @@ tools/_run_packer_on_server.py
 tests/test_packer_productivity.py
 reports/packer_productivity*.xlsx
 
+# Local one-off: снижение / возврат цен WB
+tools/_wb_cut_prices.py
+tools/_wb_restore_prices.py
+
 # Local runtime data
 data/ozon_fbo_labels/
 tables_examples/

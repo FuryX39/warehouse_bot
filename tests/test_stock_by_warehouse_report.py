@@ -15,8 +15,10 @@ from app.stock_by_warehouse_report import (
     MISSING_NAME,
     WB_RF_WAREHOUSE,
     aggregate_in_transit_quantities,
+    aggregate_wb_rf_quantities,
     build_stock_by_warehouse_report,
     fetch_wb_in_transit_quantities,
+    is_wb_rf_warehouse,
     supply_matches_in_transit_cutoff,
 )
 
@@ -56,6 +58,47 @@ def _raw_rows() -> list[dict]:
             "warehouses": [{"warehouseName": "Электросталь", "quantity": 99}],
         },
     ]
+
+
+def test_is_wb_rf_warehouse_keeps_districts_only() -> None:
+    assert is_wb_rf_warehouse("Склад WB РФ")
+    assert is_wb_rf_warehouse("Склад WB РФ ЦФО")
+    assert is_wb_rf_warehouse("Склад WB РФ СФО")
+    assert not is_wb_rf_warehouse("Коледино")
+    assert not is_wb_rf_warehouse("Электросталь")
+    assert not is_wb_rf_warehouse("СК Великий Камень")
+    assert not is_wb_rf_warehouse("Всего находится на складах")
+    assert not is_wb_rf_warehouse("В пути до получателей")
+    assert not is_wb_rf_warehouse("СК Ереван")
+    assert not is_wb_rf_warehouse("")
+
+
+def test_aggregate_wb_rf_sums_districts_only() -> None:
+    quantities = aggregate_wb_rf_quantities(
+        [
+            {
+                "vendorCode": "SS828",
+                "warehouses": [
+                    {"warehouseName": "В пути до получателей", "quantity": 202},
+                    {"warehouseName": "В пути возвраты на склад WB", "quantity": 14},
+                    {"warehouseName": "Всего находится на складах", "quantity": 2059},
+                    {"warehouseName": "Склад WB РФ СФО", "quantity": 489},
+                    {"warehouseName": "Склад WB РФ УФО", "quantity": 494},
+                    {"warehouseName": "Электросталь", "quantity": 480},
+                    {"warehouseName": "Тула", "quantity": 1},
+                    {"warehouseName": "Невинномысск", "quantity": 2},
+                    {"warehouseName": "СПБ Шушары", "quantity": 593},
+                    {"warehouseName": "СК Ереван", "quantity": 50},
+                ],
+            },
+            {
+                "vendorCode": "SS828",
+                "techSize": "2",
+                "warehouses": [{"warehouseName": "Коледино", "quantity": 3}],
+            },
+        ]
+    )
+    assert quantities == {"SS828": 983}
 
 
 def test_wb_stock_report_matches_catalog_and_sums_rf_warehouse(db_url: str) -> None:

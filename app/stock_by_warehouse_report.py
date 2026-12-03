@@ -21,6 +21,7 @@ ANALYTICS_BASE = "https://seller-analytics-api.wildberries.ru"
 SUPPLIES_BASE = "https://supplies-api.wildberries.ru"
 WB_RF_WAREHOUSE = "Склад WB РФ"
 MISSING_NAME = "Товар не найден в каталоге"
+_WB_RF_PREFIX = "склад wb рф"
 # 2 запланирована, 3 отгрузка разрешена, 6 отгружено на воротах.
 IN_TRANSIT_STATUS_IDS = (2, 3, 6)
 IN_TRANSIT_FROM_DATE = date(2026, 9, 1)
@@ -409,8 +410,22 @@ def fetch_wb_in_transit_quantities(token: str) -> dict[str, int]:
     return {sku: qty for sku, qty in by_key.values()}
 
 
+def is_wb_rf_warehouse(name: object) -> bool:
+    """Остаток WB РФ: только округа «Склад WB РФ» / «Склад WB РФ ЦФО» и т.п.
+
+    Именные склады (Коледино, Электросталь) не входят.
+    """
+    folded = str(name or "").strip().casefold()
+    return folded == _WB_RF_PREFIX or folded.startswith(_WB_RF_PREFIX + " ")
+
+
+def _warehouse_qty(item: dict[str, Any]) -> int:
+    if item.get("quantity") is not None:
+        return _qty(item.get("quantity"))
+    return _qty(item.get("quantityFull"))
+
+
 def aggregate_wb_rf_quantities(raw_rows: list[dict[str, Any]]) -> dict[str, int]:
-    wanted = WB_RF_WAREHOUSE.casefold()
     by_key: dict[str, tuple[str, int]] = {}
     for row in raw_rows:
         sku = str(row.get("vendorCode") or row.get("supplierArticle") or "").strip()
@@ -422,15 +437,13 @@ def aggregate_wb_rf_quantities(raw_rows: list[dict[str, Any]]) -> dict[str, int]
             for item in warehouses:
                 if not isinstance(item, dict):
                     continue
-                name = str(item.get("warehouseName") or "").strip()
-                if name.casefold() == wanted:
-                    qty += _qty(item.get("quantity"))
+                name = str(item.get("warehouseName") or item.get("warehouse") or "").strip()
+                if is_wb_rf_warehouse(name):
+                    qty += _warehouse_qty(item)
         else:
-            name = str(row.get("warehouseName") or "").strip()
-            if name.casefold() == wanted:
-                qty = _qty(
-                    row.get("quantity") if row.get("quantity") is not None else row.get("quantityFull")
-                )
+            name = str(row.get("warehouseName") or row.get("warehouse") or "").strip()
+            if is_wb_rf_warehouse(name):
+                qty = _warehouse_qty(row)
         if qty <= 0:
             continue
         key = sku.casefold()
