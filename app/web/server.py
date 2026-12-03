@@ -621,7 +621,7 @@ def create_dashboard_app(
         warehouse_schedule_repo,
         require_warehouse_admin,
     )
-    register_warehouse_admin_routes(app, require_warehouse_admin)
+    register_warehouse_admin_routes(app, require_warehouse_admin, settings)
     register_warehouse_crm_routes(app, crm_repo, require_warehouse_user)
     register_warehouse_storage_routes(app, storage_repo, require_warehouse_user)
     register_warehouse_barcode_print_routes(app, require_warehouse_user)

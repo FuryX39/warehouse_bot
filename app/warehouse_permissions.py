@@ -130,6 +130,7 @@ WAREHOUSE_NAV: list[dict[str, Any]] = [
         "admin_only": True,
         "items": [
             {"id": "env", "title": ".env настройки"},
+            {"id": "api", "title": "API"},
         ],
     },
 ]
