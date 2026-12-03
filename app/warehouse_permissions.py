@@ -94,6 +94,7 @@ WAREHOUSE_NAV: list[dict[str, Any]] = [
             {"id": "cargo-places", "title": "Подсчёт грузомест"},
             {"id": "yandex-label-sort", "title": "Сортировка ярлыков Яндекс"},
             {"id": "scanner", "title": "Сканер"},
+            {"id": "notes", "title": "Заметки"},
         ],
     },
     {
@@ -195,6 +196,9 @@ def normalize_permissions(raw: dict[str, Any] | None) -> dict[str, list[str]]:
             promo.append("bidder")
         if promo:
             out["promotion"] = promo
+    tools_items = out.get("tools")
+    if tools_items and "notes" not in tools_items:
+        out["tools"] = [*tools_items, "notes"]
     return out
 
 

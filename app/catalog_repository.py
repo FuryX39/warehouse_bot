@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, UniqueConstraint, delete, func, or_, select
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, delete, func, or_, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from app.crm_repository import CrmPriceType
@@ -78,6 +78,15 @@ class CatalogCargoPlaceType(_Base):
     height_mm: Mapped[str] = mapped_column(String(32), nullable=False)
     comment: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class WarehouseToolNote(_Base):
+    __tablename__ = "warehouse_tool_notes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at_ts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class CatalogUnit(_Base):
@@ -807,6 +816,61 @@ class CatalogRepository:
                 session.rollback()
                 raise ValueError("Названия грузомест должны быть уникальными") from exc
         return self.list_cargo_place_types()
+
+    def list_tool_notes(self) -> list[dict[str, Any]]:
+        with Session(self.engine) as session:
+            rows = session.scalars(
+                select(WarehouseToolNote).order_by(
+                    WarehouseToolNote.sort_order, WarehouseToolNote.id
+                )
+            ).all()
+            return [
+                {
+                    "id": int(row.id),
+                    "body": row.body or "",
+                    "sort_order": int(row.sort_order),
+                }
+                for row in rows
+            ]
+
+    def save_tool_notes(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not isinstance(items, list):
+            raise ValueError("Передайте список заметок")
+        if len(items) > 80:
+            raise ValueError("Слишком много полей (макс. 80)")
+        now = int(time.time())
+        with Session(self.engine) as session:
+            existing = {
+                int(row.id): row for row in session.scalars(select(WarehouseToolNote)).all()
+            }
+            keep_ids: set[int] = set()
+            for index, item in enumerate(items):
+                if not isinstance(item, dict):
+                    continue
+                body = str(item.get("body") or "")
+                if len(body) > 100_000:
+                    raise ValueError("Текст заметки слишком длинный")
+                row = None
+                raw_id = item.get("id")
+                if raw_id is not None and str(raw_id).strip() != "":
+                    try:
+                        row = existing.get(int(raw_id))
+                    except (TypeError, ValueError):
+                        row = None
+                if row is None:
+                    row = WarehouseToolNote(body=body, sort_order=index, updated_at_ts=now)
+                    session.add(row)
+                    session.flush()
+                else:
+                    row.body = body
+                    row.sort_order = index
+                    row.updated_at_ts = now
+                keep_ids.add(int(row.id))
+            for row_id, row in existing.items():
+                if row_id not in keep_ids:
+                    session.delete(row)
+            session.commit()
+        return self.list_tool_notes()
 
     def save_groups(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return self._save_dict(CatalogProductGroup, items, "groups")

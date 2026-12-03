@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Callable
 
 from app.adapters.base import is_value_configured
@@ -33,9 +33,12 @@ _SKIP_SALES_STATUSES = frozenset(
         "CANCELLED_IN_PROCESSING",
         "UNPAID",
         "UNKNOWN",
+        "RETURNED",
+        "LOST",
     }
 )
 _CANCELLED_STATUS_PREFIX = "CANCELLED"
+_REMOVED_ITEM_STATUSES = frozenset({"REJECTED", "RETURNED"})
 
 FetchWarehousesFn = Callable[[], list[dict[str, Any]]]
 FetchInTransitFn = Callable[[], dict[str, int]]
@@ -113,26 +116,80 @@ def aggregate_fby_stocks(
     )
 
 
-def aggregate_fby_sales(orders: list[dict[str, Any]]) -> dict[str, int]:
-    by_key: dict[str, tuple[str, int]] = {}
+def _order_created_on(order: dict[str, Any]) -> date | None:
+    text = str(order.get("creationDate") or order.get("creation_date") or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _item_sale_qty(row: dict[str, Any]) -> int:
+    qty = _qty(row.get("count") if row.get("count") is not None else row.get("quantity"))
+    removed = 0
+    for detail in _as_list(row.get("details")):
+        blob = _as_dict(detail)
+        status = str(blob.get("itemStatus") or "").strip().upper()
+        if status in _REMOVED_ITEM_STATUSES:
+            removed += _qty(blob.get("itemCount") or blob.get("count"))
+    return max(qty - removed, 0)
+
+
+def _iter_fby_sale_lines(orders: list[dict[str, Any]]):
     for raw in orders or []:
         order = _as_dict(raw)
+        if order.get("fake") is True:
+            continue
         status = str(order.get("status") or "").strip().upper()
         if status in _SKIP_SALES_STATUSES or status.startswith(_CANCELLED_STATUS_PREFIX):
             continue
+        created = _order_created_on(order)
         for item in _as_list(order.get("items")):
             row = _as_dict(item)
             sku = str(row.get("shopSku") or row.get("offerId") or row.get("sku") or "").strip()
             if not sku:
                 continue
-            qty = _qty(row.get("count") if row.get("count") is not None else row.get("quantity"))
-            rejected = 0
-            for detail in _as_list(row.get("details")):
-                blob = _as_dict(detail)
-                if str(blob.get("itemStatus") or "").strip().upper() == "REJECTED":
-                    rejected += _qty(blob.get("itemCount") or blob.get("count"))
-            _add_qty(by_key, sku, max(qty - rejected, 0))
+            qty = _item_sale_qty(row)
+            if qty <= 0:
+                continue
+            yield created, sku, qty
+
+
+def aggregate_fby_sales(orders: list[dict[str, Any]]) -> dict[str, int]:
+    by_key: dict[str, tuple[str, int]] = {}
+    for _created, sku, qty in _iter_fby_sale_lines(orders):
+        _add_qty(by_key, sku, qty)
     return {sku: qty for sku, qty in by_key.values()}
+
+
+def aggregate_fby_sales_windows(
+    orders: list[dict[str, Any]],
+    *,
+    end: date,
+) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    """Продажи по creationDate: 30 / 60 / 90 календарных дней включительно до end."""
+    start_30 = end - timedelta(days=29)
+    start_60 = end - timedelta(days=59)
+    start_90 = end - timedelta(days=89)
+    buckets = [{}, {}, {}]
+    for created, sku, qty in _iter_fby_sale_lines(orders):
+        if created is None:
+            created = end
+        if created > end or created < start_90:
+            continue
+        if created >= start_90:
+            _add_qty(buckets[2], sku, qty)
+        if created >= start_60:
+            _add_qty(buckets[1], sku, qty)
+        if created >= start_30:
+            _add_qty(buckets[0], sku, qty)
+    return (
+        {sku: qty for sku, qty in buckets[0].values()},
+        {sku: qty for sku, qty in buckets[1].values()},
+        {sku: qty for sku, qty in buckets[2].values()},
+    )
 
 
 def fetch_fby_in_transit_from_supplies(api: YandexFboApi) -> dict[str, int]:
@@ -204,6 +261,7 @@ def build_yandex_product_demand_report(
     today: date | None = None,
 ) -> ProductDemandResult:
     date_from, date_to = sales_window_30_days(today=today)
+    date_from_90 = date_to - timedelta(days=89)
     if fetch_warehouses is not None:
         warehouses = fetch_warehouses()
     else:
@@ -228,6 +286,8 @@ def build_yandex_product_demand_report(
                 "Не удалось получить поставки FBY Яндекс Маркета. Проверьте YANDEX_API_KEY."
             ) from exc
     in_transit = merge_sku_quantities(quarantine, supply_transit)
+    sales_60: dict[str, int] | None = None
+    sales_90: dict[str, int] | None = None
     if fetch_sales is not None:
         sales = fetch_sales(date_from, date_to)
     elif fetch_warehouses is not None:
@@ -235,23 +295,30 @@ def build_yandex_product_demand_report(
     else:
         client = _require_api(api)
         try:
-            orders = client.list_order_stats(date_from.isoformat(), date_to.isoformat())
+            orders = client.list_order_stats(date_from_90.isoformat(), date_to.isoformat())
         except ValueError as exc:
             raise ValueError(
                 "Не удалось получить заказы FBY Яндекс Маркета. Проверьте YANDEX_API_KEY."
             ) from exc
-        sales = aggregate_fby_sales(orders)
+        sales, sales_60, sales_90 = aggregate_fby_sales_windows(orders, end=date_to)
         logger.info(
-            "yandex fby demand sales orders=%s skus=%s period=%s..%s",
+            "yandex fby demand sales orders=%s skus_30=%s skus_90=%s period=%s..%s",
             len(orders),
             len(sales),
-            date_from,
+            len(sales_90),
+            date_from_90,
             date_to,
         )
     catalog_by_sku = _catalog_sku_map(catalog_repo)
     stock_rows = build_yandex_stock_rows(available, in_transit, catalog_by_sku)
-    base_rows = expand_demand_stock_rows(stock_rows, sales, catalog_by_sku)
-    rows = attach_demand_columns(base_rows, sales)
+    expand_sales = merge_sku_quantities(sales, sales_60 or {}, sales_90 or {})
+    base_rows = expand_demand_stock_rows(stock_rows, expand_sales, catalog_by_sku)
+    rows = attach_demand_columns(
+        base_rows,
+        sales,
+        sales_60_by_sku=sales_60,
+        sales_90_by_sku=sales_90,
+    )
     missing = sum(1 for row in rows if row.name == MISSING_NAME)
     workbook = build_demand_workbook(
         rows,

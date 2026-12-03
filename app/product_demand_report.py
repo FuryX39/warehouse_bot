@@ -287,13 +287,35 @@ def expand_demand_stock_rows(
 def attach_demand_columns(
     rows: list[StockByWarehouseRow],
     sales_by_sku: dict[str, int],
+    *,
+    sales_60_by_sku: dict[str, int] | None = None,
+    sales_90_by_sku: dict[str, int] | None = None,
 ) -> list[ProductDemandRow]:
     sales_map = {str(sku).casefold(): int(qty) for sku, qty in (sales_by_sku or {}).items()}
+    sales_60_map = (
+        {str(sku).casefold(): int(qty) for sku, qty in sales_60_by_sku.items()}
+        if sales_60_by_sku is not None
+        else None
+    )
+    sales_90_map = (
+        {str(sku).casefold(): int(qty) for sku, qty in sales_90_by_sku.items()}
+        if sales_90_by_sku is not None
+        else None
+    )
     out: list[ProductDemandRow] = []
     for row in rows:
-        sales_30 = int(sales_map.get(str(row.sku).casefold(), 0) or 0)
-        sales_60 = sales_30 * 2
-        sales_90 = sales_30 * 3
+        key = str(row.sku).casefold()
+        sales_30 = int(sales_map.get(key, 0) or 0)
+        sales_60 = (
+            int(sales_60_map.get(key, 0) or 0)
+            if sales_60_map is not None
+            else sales_30 * 2
+        )
+        sales_90 = (
+            int(sales_90_map.get(key, 0) or 0)
+            if sales_90_map is not None
+            else sales_30 * 3
+        )
         total = int(row.total)
         out.append(
             ProductDemandRow(

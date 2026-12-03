@@ -210,6 +210,26 @@ def register_warehouse_tools_routes(
             },
         )
 
+    @app.get("/api/warehouse/tools/notes")
+    async def api_tools_notes_list(
+        _: WarehouseUserRow = Depends(require_warehouse_user),
+    ) -> dict:
+        return {"items": await asyncio.to_thread(catalog_repo.list_tool_notes)}
+
+    @app.put("/api/warehouse/tools/notes")
+    async def api_tools_notes_save(
+        payload: dict = Body(...),
+        _: WarehouseUserRow = Depends(require_warehouse_user),
+    ) -> dict:
+        items = payload.get("items")
+        if not isinstance(items, list):
+            raise HTTPException(status_code=400, detail="Передайте список заметок")
+        try:
+            saved = await asyncio.to_thread(catalog_repo.save_tool_notes, items)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"items": saved}
+
     @app.post("/api/warehouse/tools/scanner/export")
     async def api_tools_scanner_export(
         payload: dict = Body(...),

@@ -3735,6 +3735,69 @@ body.wh-body {
   font-size: 1.15rem;
 }
 
+.wh-notes-card {
+  max-width: 720px;
+}
+
+.wh-notes-list {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.wh-note-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.55rem;
+  align-items: start;
+  padding: 0.65rem;
+  background: #fff;
+  border: 1px solid var(--wh-border);
+  border-radius: 10px;
+}
+
+.wh-note-card.is-dragging {
+  opacity: 0.45;
+}
+
+.wh-note-card.is-drop-target {
+  border-color: var(--wh-tab-active);
+  box-shadow: 0 0 0 2px rgba(47, 111, 237, 0.15);
+}
+
+.wh-note-handle {
+  cursor: grab;
+  border: 0;
+  background: transparent;
+  color: var(--wh-muted);
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.45rem 0.2rem;
+  letter-spacing: -0.15em;
+}
+
+.wh-note-handle:active {
+  cursor: grabbing;
+}
+
+.wh-note-field {
+  width: 100%;
+  min-height: 88px;
+  resize: none;
+  overflow: hidden;
+  border: 1px solid var(--wh-border);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  line-height: 1.4;
+  background: #fff;
+}
+
+.wh-note-field:focus {
+  outline: 2px solid rgba(47, 111, 237, 0.28);
+  border-color: var(--wh-tab-active);
+}
+
 .wh-bidder-meta {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));

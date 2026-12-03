@@ -1102,6 +1102,182 @@
     setScanLogScanning(root, true);
   }
 
+  var notesState = { items: [], saveTimer: null, dragIndex: -1 };
+
+  function autosizeNoteField(el) {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.max(88, el.scrollHeight) + "px";
+  }
+
+  function notesPayload() {
+    return notesState.items.map(function (item) {
+      var row = { body: item.body || "" };
+      if (item.id) row.id = item.id;
+      return row;
+    });
+  }
+
+  function saveNotes(root, options) {
+    var opts = options || {};
+    var msg = root.querySelector("#whNotesMsg");
+    return jsonRequest("/api/warehouse/tools/notes", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: notesPayload() }),
+    })
+      .then(function (data) {
+        var saved = data.items || [];
+        if (opts.rerender === false && saved.length === notesState.items.length) {
+          saved.forEach(function (row, i) {
+            if (notesState.items[i]) notesState.items[i].id = row.id;
+          });
+        } else {
+          notesState.items = saved;
+          renderNotesList(root);
+        }
+        if (msg && !opts.quiet) {
+          msg.className = "wh-msg";
+          msg.textContent = "Сохранено";
+        }
+      })
+      .catch(function (err) {
+        if (msg) {
+          msg.className = "wh-msg wh-msg-error";
+          msg.textContent = err.message || String(err);
+        }
+      });
+  }
+
+  function scheduleNotesSave(root) {
+    if (notesState.saveTimer) clearTimeout(notesState.saveTimer);
+    notesState.saveTimer = setTimeout(function () {
+      notesState.saveTimer = null;
+      saveNotes(root, { quiet: true, rerender: false });
+    }, 450);
+  }
+
+  function renderNotesList(root) {
+    var listEl = root.querySelector("#whNotesList");
+    if (!listEl) return;
+    if (!notesState.items.length) {
+      listEl.innerHTML = '<p class="wh-muted">Полей пока нет — нажмите «Добавить поле».</p>';
+      return;
+    }
+    listEl.innerHTML = notesState.items
+      .map(function (item, idx) {
+        return (
+          '<article class="wh-note-card" draggable="false" data-idx="' +
+          idx +
+          '">' +
+          '<button type="button" class="wh-note-handle" draggable="true" data-idx="' +
+          idx +
+          '" title="Перетащить" aria-label="Перетащить поле">⋮⋮</button>' +
+          '<textarea class="wh-note-field" data-idx="' +
+          idx +
+          '" rows="3" placeholder="Текст заметки">' +
+          esc(item.body || "") +
+          "</textarea>" +
+          '<button type="button" class="wh-btn wh-btn-sm wh-note-remove" data-idx="' +
+          idx +
+          '">Удалить</button>' +
+          "</article>"
+        );
+      })
+      .join("");
+    listEl.querySelectorAll(".wh-note-field").forEach(function (field) {
+      autosizeNoteField(field);
+      field.addEventListener("input", function () {
+        var idx = parseInt(field.getAttribute("data-idx") || "", 10);
+        if (idx >= 0 && idx < notesState.items.length) {
+          notesState.items[idx].body = field.value;
+        }
+        autosizeNoteField(field);
+        scheduleNotesSave(root);
+      });
+    });
+    listEl.querySelectorAll(".wh-note-remove").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var idx = parseInt(btn.getAttribute("data-idx") || "", 10);
+        if (idx >= 0 && idx < notesState.items.length) {
+          notesState.items.splice(idx, 1);
+          saveNotes(root, { quiet: true });
+        }
+      });
+    });
+    listEl.querySelectorAll(".wh-note-handle").forEach(function (handle) {
+      handle.addEventListener("dragstart", function (ev) {
+        notesState.dragIndex = parseInt(handle.getAttribute("data-idx") || "", 10);
+        handle.closest(".wh-note-card").classList.add("is-dragging");
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = "move";
+          ev.dataTransfer.setData("text/plain", String(notesState.dragIndex));
+        }
+      });
+      handle.addEventListener("dragend", function () {
+        notesState.dragIndex = -1;
+        listEl.querySelectorAll(".wh-note-card").forEach(function (card) {
+          card.classList.remove("is-dragging", "is-drop-target");
+        });
+      });
+    });
+    listEl.querySelectorAll(".wh-note-card").forEach(function (card) {
+      card.addEventListener("dragover", function (ev) {
+        ev.preventDefault();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+        card.classList.add("is-drop-target");
+      });
+      card.addEventListener("dragleave", function () {
+        card.classList.remove("is-drop-target");
+      });
+      card.addEventListener("drop", function (ev) {
+        ev.preventDefault();
+        card.classList.remove("is-drop-target");
+        var from = notesState.dragIndex;
+        var to = parseInt(card.getAttribute("data-idx") || "", 10);
+        if (from < 0 || to < 0 || from === to || from >= notesState.items.length) return;
+        var moved = notesState.items.splice(from, 1)[0];
+        notesState.items.splice(to, 0, moved);
+        saveNotes(root, { quiet: true });
+      });
+    });
+  }
+
+  function renderNotes(tab, item) {
+    notesState.items = [];
+    if (notesState.saveTimer) {
+      clearTimeout(notesState.saveTimer);
+      notesState.saveTimer = null;
+    }
+    preparePanel(tab, item);
+    var root = panelEl();
+    root.innerHTML =
+      '<div class="wh-tools-card wh-notes-card">' +
+      '<p class="wh-muted">Поля растут по тексту. Перетаскивайте за ⋮⋮, чтобы менять местами.</p>' +
+      '<div class="wh-tools-actions">' +
+      '<button type="button" class="wh-btn wh-btn-primary" id="whNotesAdd">Добавить поле</button>' +
+      '<span id="whNotesMsg" class="wh-msg"></span>' +
+      "</div>" +
+      '<div id="whNotesList" class="wh-notes-list"></div>' +
+      "</div>";
+    var msg = root.querySelector("#whNotesMsg");
+    root.querySelector("#whNotesAdd").addEventListener("click", function () {
+      notesState.items.push({ body: "" });
+      saveNotes(root, { quiet: true });
+    });
+    jsonRequest("/api/warehouse/tools/notes")
+      .then(function (data) {
+        notesState.items = data.items || [];
+        renderNotesList(root);
+      })
+      .catch(function (err) {
+        if (msg) {
+          msg.className = "wh-msg wh-msg-error";
+          msg.textContent = err.message || String(err);
+        }
+      });
+  }
+
   function render(tab, item) {
     if (item.id === "pdf-merge") {
       renderPdfMerge(tab, item);
@@ -1121,6 +1297,10 @@
     }
     if (item.id === "scanner") {
       renderScanLog(tab, item);
+      return;
+    }
+    if (item.id === "notes") {
+      renderNotes(tab, item);
       return;
     }
     preparePanel(tab, item);

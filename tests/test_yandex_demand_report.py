@@ -14,6 +14,7 @@ from app.yandex_demand_report import (
     SOURCE_TITLE,
     WAREHOUSE_TITLE,
     aggregate_fby_sales,
+    aggregate_fby_sales_windows,
     aggregate_fby_stocks,
     build_yandex_product_demand_report,
     merge_sku_quantities,
@@ -103,11 +104,61 @@ def test_aggregate_fby_sales_skips_cancelled_and_rejected() -> None:
             ],
         },
         {
+            "status": "DELIVERED",
+            "items": [
+                {
+                    "shopSku": "SS200",
+                    "count": 4,
+                    "details": [{"itemStatus": "RETURNED", "itemCount": 1}],
+                }
+            ],
+        },
+        {
+            "status": "RETURNED",
+            "items": [{"shopSku": "SS100", "count": 8}],
+        },
+        {
+            "status": "DELIVERED",
+            "fake": True,
+            "items": [{"shopSku": "SS100", "count": 50}],
+        },
+        {
             "status": "UNPAID",
             "items": [{"shopSku": "SS200", "count": 10}],
         },
     ]
-    assert aggregate_fby_sales(orders) == {"SS100": 10, "SS200": 3}
+    assert aggregate_fby_sales(orders) == {"SS100": 10, "SS200": 6}
+
+
+def test_aggregate_fby_sales_windows_uses_creation_date() -> None:
+    orders = [
+        {
+            "status": "DELIVERED",
+            "creationDate": "2026-10-20",
+            "items": [{"shopSku": "SS100", "count": 2}],
+        },
+        {
+            "status": "DELIVERED",
+            "creationDate": "2026-09-20",
+            "items": [{"shopSku": "SS100", "count": 3}],
+        },
+        {
+            "status": "DELIVERED",
+            "creationDate": "2026-08-10",
+            "items": [{"shopSku": "SS100", "count": 5}],
+        },
+        {
+            "status": "DELIVERED",
+            "creationDate": "2026-07-01",
+            "items": [{"shopSku": "SS100", "count": 9}],
+        },
+    ]
+    sales_30, sales_60, sales_90 = aggregate_fby_sales_windows(
+        orders, end=date(2026, 10, 28)
+    )
+    assert sales_30 == {"SS100": 2}
+    assert sales_60 == {"SS100": 5}
+    assert sales_90 == {"SS100": 10}
 
 
 def test_merge_sku_quantities_is_case_insensitive() -> None:
