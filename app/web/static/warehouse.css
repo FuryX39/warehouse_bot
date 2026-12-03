@@ -2250,6 +2250,30 @@ body.wh-body {
   word-break: break-all;
 }
 
+.wh-marking-order-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.wh-marking-order-input {
+  flex: 1 1 16rem;
+  min-width: 12rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--wh-border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.wh-marking-cis {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  word-break: break-all;
+  max-width: 28rem;
+}
+
 .wh-cat-link-row {
   display: flex;
   flex-wrap: wrap;

@@ -9,6 +9,8 @@ from fastapi import Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 
 from app.catalog_repository import CatalogRepository
+from app.fbs_packing_repository import FbsPackingRepository
+from app.marking.cis import replace_gs_for_excel
 from app.marking.export import build_marking_codes_export
 from app.marking.gtin_import import build_gtin_import_template, import_gtins_from_xlsx
 from app.marking.match import match_datamatrix_codes, match_result_preview
@@ -30,10 +32,22 @@ def _codes_to_text(codes: list[str]) -> str:
     return "\n".join(item for item in codes if str(item).strip())
 
 
+def _marketplace_title(code: str) -> str:
+    key = str(code or "").strip().lower()
+    if key == "wildberries":
+        return "Wildberries"
+    if key == "ozon":
+        return "Ozon"
+    if key == "yandex":
+        return "Яндекс"
+    return str(code or "FBS")
+
+
 def register_warehouse_marking_routes(
     app,
     catalog_repo: CatalogRepository,
     require_warehouse_user,
+    packing_repo: FbsPackingRepository | None = None,
 ) -> None:
     @app.get("/api/warehouse/marking/gtins")
     async def api_marking_gtins_list(
@@ -198,3 +212,47 @@ def register_warehouse_marking_routes(
                 ),
             },
         )
+
+    @app.get("/api/warehouse/marking/codes/by-order")
+    async def api_marking_codes_by_order(
+        order_id: str = Query(""),
+        _: WarehouseUserRow = Depends(require_warehouse_user),
+    ) -> dict:
+        if packing_repo is None:
+            raise HTTPException(status_code=503, detail="Поиск по заказам FBS недоступен")
+        query = str(order_id or "").strip()
+        if not query:
+            raise HTTPException(status_code=400, detail="Укажите номер заказа")
+
+        hits = await asyncio.to_thread(packing_repo.find_done_fbs_cis_by_order, query)
+        if not hits:
+            raise HTTPException(
+                status_code=404,
+                detail="Заказ не найден среди выполненных FBS",
+            )
+        items = []
+        for hit in hits:
+            items.append(
+                {
+                    "job_id": hit.job_id,
+                    "marketplace": hit.marketplace,
+                    "marketplace_title": _marketplace_title(hit.marketplace),
+                    "line_id": hit.line_id,
+                    "sku": hit.sku,
+                    "product_name": hit.product_name,
+                    "order_id": hit.order_id,
+                    "order_display": hit.order_display,
+                    "place_index": hit.place_index,
+                    "place_total": hit.place_total,
+                    "cis": replace_gs_for_excel(hit.cis_raw),
+                    "cis_gtin": hit.cis_gtin,
+                    "has_cis": hit.has_cis,
+                    "line_status": hit.line_status,
+                }
+            )
+        return {
+            "order_id": hits[0].order_id,
+            "query": query,
+            "source": "fbs",
+            "items": items,
+        }

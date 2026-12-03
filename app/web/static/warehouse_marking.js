@@ -6,6 +6,7 @@
   var scanItems = [];
   var scanning = false;
   var scanRefocusTimer = null;
+  var orderSearchItems = [];
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -58,7 +59,7 @@
     var root = panelEl();
     root.innerHTML =
       '<div class="wh-marking-home">' +
-      '<p class="wh-muted">Сначала привяжите GTIN к товарам, затем сканируйте Data Matrix — из кода берётся GTIN и подставляется артикул.</p>' +
+      '<p class="wh-muted">Сначала привяжите GTIN к товарам, затем сканируйте Data Matrix — из кода берётся GTIN и подставляется артикул. По выполненным FBS можно найти КИЗ по номеру заказа.</p>' +
       '<div class="wh-marking-actions">' +
       '<button type="button" class="wh-marking-action" id="whMarkingOpenGtin">' +
       "<strong>Внести GTIN</strong>" +
@@ -66,12 +67,18 @@
       '<button type="button" class="wh-marking-action" id="whMarkingOpenScan">' +
       "<strong>Сканирование</strong>" +
       "<span>Сканер или ввод, Enter — следующий код, затем Excel</span></button>" +
+      '<button type="button" class="wh-marking-action" id="whMarkingOpenOrder">' +
+      "<strong>Поиск по заказу FBS</strong>" +
+      "<span>Номер выполненного заказа → коды Честного знака</span></button>" +
       "</div></div>";
     root.querySelector("#whMarkingOpenGtin").addEventListener("click", function () {
       renderGtin(tab, item);
     });
     root.querySelector("#whMarkingOpenScan").addEventListener("click", function () {
       renderScan(tab, item);
+    });
+    root.querySelector("#whMarkingOpenOrder").addEventListener("click", function () {
+      renderOrderSearch(tab, item);
     });
   }
 
@@ -542,6 +549,171 @@
     });
     renderScanList(root);
     setScanning(root, true);
+  }
+
+  function copyText(text) {
+    var value = String(text || "");
+    if (!value) return Promise.resolve();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(value);
+    }
+    return Promise.reject(new Error("Буфер обмена недоступен"));
+  }
+
+  function renderOrderResults(root, data) {
+    var wrap = root.querySelector("#whMarkingOrderResults");
+    var copyAllBtn = root.querySelector("#whMarkingOrderCopyAll");
+    if (!wrap) return;
+    var items = (data && data.items) || [];
+    orderSearchItems = items;
+    var withCis = items.filter(function (row) {
+      return row.has_cis && row.cis;
+    });
+    if (copyAllBtn) {
+      copyAllBtn.hidden = !withCis.length;
+      copyAllBtn.disabled = !withCis.length;
+    }
+    if (!items.length) {
+      wrap.innerHTML = "";
+      return;
+    }
+    wrap.innerHTML =
+      '<div class="wh-table-wrap"><table class="wh-table"><thead><tr>' +
+      "<th>МП</th><th>Заказ</th><th>Артикул</th><th>Название</th><th>КИЗ</th><th></th>" +
+      "</tr></thead><tbody>" +
+      items
+        .map(function (row, idx) {
+          var cis = row.has_cis && row.cis ? row.cis : "";
+          return (
+            "<tr>" +
+            "<td>" +
+            esc(row.marketplace_title || row.marketplace || "") +
+            "</td><td>" +
+            esc(row.order_display || row.order_id || "") +
+            "</td><td>" +
+            esc(row.sku || "") +
+            "</td><td>" +
+            esc(row.product_name || "") +
+            '</td><td class="wh-marking-cis">' +
+            (cis ? esc(cis) : '<span class="wh-muted">нет КИЗ</span>') +
+            "</td><td>" +
+            (cis
+              ? '<button type="button" class="wh-btn wh-btn-sm wh-marking-cis-copy" data-idx="' +
+                idx +
+                '">Копировать</button>'
+              : "") +
+            "</td></tr>"
+          );
+        })
+        .join("") +
+      "</tbody></table></div>";
+    wrap.querySelectorAll(".wh-marking-cis-copy").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var idx = parseInt(btn.getAttribute("data-idx"), 10);
+        var row = items[idx];
+        var msg = root.querySelector("#whMarkingOrderMsg");
+        if (!row || !row.cis) return;
+        copyText(row.cis)
+          .then(function () {
+            msg.className = "wh-msg wh-msg-ok";
+            msg.textContent = "КИЗ скопирован.";
+          })
+          .catch(function (err) {
+            msg.className = "wh-msg wh-msg-error";
+            msg.textContent = err.message || "Не удалось скопировать";
+          });
+      });
+    });
+  }
+
+  function searchOrderCis(root) {
+    var input = root.querySelector("#whMarkingOrderInput");
+    var msg = root.querySelector("#whMarkingOrderMsg");
+    var btn = root.querySelector("#whMarkingOrderSearch");
+    var query = String((input && input.value) || "").trim();
+    msg.className = "wh-msg";
+    msg.textContent = "";
+    renderOrderResults(root, { items: [] });
+    if (!query) {
+      msg.className = "wh-msg wh-msg-error";
+      msg.textContent = "Введите номер заказа.";
+      return;
+    }
+    btn.disabled = true;
+    msg.textContent = "Ищем…";
+    fetchJson(
+      "/api/warehouse/marking/codes/by-order?order_id=" + encodeURIComponent(query)
+    )
+      .then(function (data) {
+        var items = (data && data.items) || [];
+        var withCis = items.filter(function (row) {
+          return row.has_cis;
+        }).length;
+        msg.className = "wh-msg wh-msg-ok";
+        msg.textContent =
+          "Найдено строк: " +
+          items.length +
+          (withCis ? ", с КИЗ: " + withCis : ", без кодов маркировки");
+        renderOrderResults(root, data);
+      })
+      .catch(function (err) {
+        msg.className = "wh-msg wh-msg-error";
+        msg.textContent = err.message || "Заказ не найден";
+      })
+      .then(function () {
+        btn.disabled = false;
+        if (input) input.focus();
+      });
+  }
+
+  function renderOrderSearch(tab, item) {
+    orderSearchItems = [];
+    preparePanel(tab, item);
+    var root = panelEl();
+    root.innerHTML =
+      '<div class="wh-route-card">' +
+      '<div class="wh-crm-toolbar">' +
+      backLink() +
+      "</div>" +
+      '<p class="wh-muted">Поиск среди выполненных заданий FBS. Введите номер заказа — покажем коды Честного знака, которые сканировали при упаковке.</p>' +
+      '<form class="wh-marking-order-form" id="whMarkingOrderForm">' +
+      '<input type="text" id="whMarkingOrderInput" class="wh-marking-order-input" autocomplete="off" spellcheck="false" placeholder="Номер заказа" />' +
+      '<button type="submit" class="wh-btn wh-btn-primary" id="whMarkingOrderSearch">Найти</button>' +
+      '<button type="button" class="wh-btn" id="whMarkingOrderCopyAll" hidden>Копировать все КИЗ</button>' +
+      "</form>" +
+      '<p class="wh-msg" id="whMarkingOrderMsg"></p>' +
+      '<div id="whMarkingOrderResults"></div></div>';
+    root.querySelector("#whMarkingBack").addEventListener("click", function () {
+      renderHome(tab, item);
+    });
+    root.querySelector("#whMarkingOrderForm").addEventListener("submit", function (e) {
+      e.preventDefault();
+      searchOrderCis(root);
+    });
+    root.querySelector("#whMarkingOrderCopyAll").addEventListener("click", function () {
+      var msg = root.querySelector("#whMarkingOrderMsg");
+      var codes = orderSearchItems
+        .filter(function (row) {
+          return row.has_cis && row.cis;
+        })
+        .map(function (row) {
+          return row.cis;
+        });
+      if (!codes.length) return;
+      copyText(codes.join("\n"))
+        .then(function () {
+          msg.className = "wh-msg wh-msg-ok";
+          msg.textContent = "Скопировано КИЗ: " + codes.length + ".";
+        })
+        .catch(function (err) {
+          msg.className = "wh-msg wh-msg-error";
+          msg.textContent = err.message || "Не удалось скопировать";
+        });
+    });
+    setTimeout(function () {
+      var input = root.querySelector("#whMarkingOrderInput");
+      if (input) input.focus();
+    }, 0);
   }
 
   function render(tab, item) {

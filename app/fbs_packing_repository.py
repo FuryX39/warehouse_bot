@@ -150,6 +150,39 @@ class FbsPackingJobRow:
     lines: list[FbsPackingLineRow] = field(default_factory=list)
 
 
+@dataclass
+class FbsDoneOrderCisHit:
+    job_id: int
+    marketplace: str
+    line_id: int
+    sku: str
+    product_name: str
+    order_id: str
+    order_display: str
+    place_index: int
+    place_total: int
+    cis_raw: str
+    cis_gtin: str
+    line_status: str
+
+    @property
+    def has_cis(self) -> bool:
+        return bool(str(self.cis_raw or "").strip())
+
+
+def normalize_fbs_order_query(raw: str) -> str:
+    """Номер заказа: обрезать пробелы и суффикс места «123 1/2»."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    parts = text.rsplit(None, 1)
+    if len(parts) == 2 and "/" in parts[1]:
+        place, _, total = parts[1].partition("/")
+        if place.strip().isdigit() and total.strip().isdigit():
+            return parts[0].strip()
+    return text
+
+
 def _parse_json_list(raw: str) -> list[str]:
     try:
         data = json.loads(raw or "[]")
@@ -470,6 +503,44 @@ class FbsPackingRepository:
             if job is None:
                 return None
             return self._job_row(session, job, include_lines=include_lines)
+
+    def find_done_fbs_cis_by_order(self, order_query: str) -> list[FbsDoneOrderCisHit]:
+        """КИЗ строк выполненного FBS-задания по номеру заказа."""
+        needle = normalize_fbs_order_query(order_query)
+        if not needle:
+            return []
+        needle_l = needle.casefold()
+        with Session(self.engine) as session:
+            rows = session.execute(
+                select(FbsPackingLine, FbsPackingJob)
+                .join(FbsPackingJob, FbsPackingJob.id == FbsPackingLine.job_id)
+                .where(
+                    FbsPackingJob.status == JOB_STATUS_DONE,
+                    FbsPackingLine.status == LINE_DONE,
+                    func.lower(func.trim(FbsPackingLine.order_id)) == needle_l,
+                )
+                .order_by(FbsPackingJob.id.desc(), FbsPackingLine.seq, FbsPackingLine.id)
+            ).all()
+            hits: list[FbsDoneOrderCisHit] = []
+            for line, job in rows:
+                line_row = self._line_row(line)
+                hits.append(
+                    FbsDoneOrderCisHit(
+                        job_id=int(job.id),
+                        marketplace=str(job.marketplace or MARKETPLACE_YANDEX),
+                        line_id=line_row.id,
+                        sku=line_row.sku,
+                        product_name=line_row.product_name,
+                        order_id=line_row.order_id,
+                        order_display=line_row.order_display,
+                        place_index=line_row.place_index,
+                        place_total=line_row.place_total,
+                        cis_raw=line_row.cis_raw or line_row.cis_key,
+                        cis_gtin=line_row.cis_gtin,
+                        line_status=line_row.status,
+                    )
+                )
+            return hits
 
     def user_can_pack(self, job_id: int, user_id: int) -> bool:
         with Session(self.engine) as session:
