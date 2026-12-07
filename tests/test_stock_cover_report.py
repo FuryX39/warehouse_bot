@@ -16,6 +16,7 @@ from app.stock_cover_report import (
     build_stock_cover_report,
     cover_days,
     cover_rows_from_demand,
+    demand_units,
 )
 
 
@@ -48,6 +49,12 @@ def _raw_rows() -> list[dict]:
     ]
 
 
+def test_demand_is_sixty_day_sales_minus_stock() -> None:
+    assert demand_units(20, 13) == 7
+    assert demand_units(0, 7) == -7
+    assert demand_units(198, 0) == 198
+
+
 def test_cover_days_uses_thirty_day_pace() -> None:
     assert cover_days(13, 10) == 39
     assert cover_days(0, 99) == 0
@@ -65,11 +72,11 @@ def test_cover_rows_keep_zero_stock_and_sort_by_days() -> None:
         ],
         {"ss100": "https://img.example/ss100.jpg"},
     )
-    assert [(row.sku, row.quantity, row.days, row.image_url) for row in rows] == [
-        ("ghost", 0, 0, ""),
-        ("SS300", 0, 0, ""),
-        ("SS100", 13, 39, "https://img.example/ss100.jpg"),
-        ("NEW-SKU", 7, None, ""),
+    assert [(row.sku, row.quantity, row.demand, row.days, row.image_url) for row in rows] == [
+        ("ghost", 0, 198, 0, ""),
+        ("SS300", 0, 0, 0, ""),
+        ("SS100", 13, 7, 39, "https://img.example/ss100.jpg"),
+        ("NEW-SKU", 7, -7, None, ""),
     ]
 
 
@@ -95,11 +102,14 @@ def test_stock_cover_report_wb(db_url: str) -> None:
     )
     assert result.date_from == "2026-09-29"
     assert result.date_to == "2026-10-28"
-    assert [(row.sku, row.name, row.quantity, row.sales_30, row.days, row.image_url) for row in result.rows] == [
-        ("ghost", MISSING_NAME, 0, 99, 0, ""),
-        ("SS300", "CatalogOnly", 0, 0, 0, ""),
-        ("SS100", "NanoGlass", 13, 10, 39, "https://img.example/ss100.jpg"),
-        ("NEW-SKU", MISSING_NAME, 7, 0, None, ""),
+    assert [
+        (row.sku, row.name, row.quantity, row.sales_30, row.sales_60, row.demand, row.days, row.image_url)
+        for row in result.rows
+    ] == [
+        ("ghost", MISSING_NAME, 0, 99, 198, 198, 0, ""),
+        ("SS300", "CatalogOnly", 0, 0, 0, 0, 0, ""),
+        ("SS100", "NanoGlass", 13, 10, 20, 7, 39, "https://img.example/ss100.jpg"),
+        ("NEW-SKU", MISSING_NAME, 7, 0, 0, -7, None, ""),
     ]
     payload = result.to_api()
     assert payload["source"] == "wb"
@@ -107,17 +117,25 @@ def test_stock_cover_report_wb(db_url: str) -> None:
     assert payload["rows"][1]["sku"] == "SS300"
     assert payload["rows"][1]["quantity"] == 0
     assert payload["rows"][2]["days"] == 39
+    assert payload["rows"][2]["demand"] == 7
     assert payload["rows"][3]["days"] is None
+    assert payload["rows"][3]["demand"] == -7
 
     book = load_workbook(BytesIO(result.workbook_bytes))
     sheet = book.active
     assert sheet.title == "Остатки"
     assert [cell.value for cell in sheet[1]][:2] == ["Источник", "Склады WB"]
-    assert [cell.value for cell in sheet[6]] == ["Артикул", "Название", "Количество", "Хватит, дней"]
-    assert [cell.value for cell in sheet[7]] == ["ghost", MISSING_NAME, 0, "0"]
-    assert [cell.value for cell in sheet[8]] == ["SS300", "CatalogOnly", 0, "0"]
-    assert [cell.value for cell in sheet[9]] == ["SS100", "NanoGlass", 13, "39"]
-    assert [cell.value for cell in sheet[10]] == ["NEW-SKU", MISSING_NAME, 7, "∞"]
+    assert [cell.value for cell in sheet[7]] == [
+        "Артикул",
+        "Название",
+        "Количество",
+        "Потребность",
+        "Хватит, дней",
+    ]
+    assert [cell.value for cell in sheet[8]] == ["ghost", MISSING_NAME, 0, 198, "0"]
+    assert [cell.value for cell in sheet[9]] == ["SS300", "CatalogOnly", 0, 0, "0"]
+    assert [cell.value for cell in sheet[10]] == ["SS100", "NanoGlass", 13, 7, "39"]
+    assert [cell.value for cell in sheet[11]] == ["NEW-SKU", MISSING_NAME, 7, -7, "∞"]
 
 
 def test_yandex_cover_is_not_implemented(db_url: str) -> None:

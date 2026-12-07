@@ -27,7 +27,7 @@ from app.product_demand_report import (
 from app.stock_by_warehouse_report import FetchInTransitFn, FetchRawFn
 
 SALES_DAYS = 30
-_HEADERS = ("Артикул", "Название", "Количество", "Хватит, дней")
+_HEADERS = ("Артикул", "Название", "Количество", "Потребность", "Хватит, дней")
 SOURCES: tuple[dict[str, Any], ...] = (
     {"id": "wb", "title": "Склады WB", "implemented": True},
     {"id": "yandex", "title": "Склады Яндекса", "implemented": False},
@@ -41,6 +41,8 @@ class StockCoverRow:
     image_url: str
     quantity: int
     sales_30: int
+    sales_60: int
+    demand: int
     days: int | None
 
 
@@ -70,6 +72,8 @@ class StockCoverResult:
                     "image_url": row.image_url,
                     "quantity": row.quantity,
                     "sales_30": row.sales_30,
+                    "sales_60": row.sales_60,
+                    "demand": row.demand,
                     "days": row.days,
                 }
                 for row in self.rows
@@ -79,6 +83,11 @@ class StockCoverResult:
 
 def source_meta() -> list[dict[str, Any]]:
     return [dict(item) for item in SOURCES]
+
+
+def demand_units(sales_60: int, quantity: int) -> int:
+    """Сколько товара нужно: продажи за 60 дней минус остаток."""
+    return int(sales_60) - max(0, int(quantity))
 
 
 def cover_days(quantity: int, sales_30: int, *, period_days: int = SALES_DAYS) -> int | None:
@@ -126,6 +135,7 @@ def cover_rows_from_demand(
     for row in rows:
         quantity = int(row.quantity)
         sales = int(row.sales_30)
+        sales_60 = int(row.sales_60)
         days = cover_days(quantity, sales)
         out.append(
             StockCoverRow(
@@ -134,6 +144,8 @@ def cover_rows_from_demand(
                 image_url=images.get(str(row.sku or "").strip().casefold(), ""),
                 quantity=quantity,
                 sales_30=sales,
+                sales_60=sales_60,
+                demand=demand_units(sales_60, quantity),
                 days=days,
             )
         )
@@ -172,6 +184,12 @@ def build_cover_workbook(
     ws.append(["Продажи за 30 дней", f"{date_from} — {date_to}"])
     ws.append(
         [
+            "Потребность",
+            "Продажи за 60 дней минус количество. Положительное число — сколько товара нужно.",
+        ]
+    )
+    ws.append(
+        [
             "Срок",
             "Хватит, дней = количество × 30 / продажи за 30 дней. ∞ — продаж за период нет.",
         ]
@@ -191,18 +209,20 @@ def build_cover_workbook(
                 _excel_safe_text(row.sku),
                 _excel_safe_text(row.name),
                 int(row.quantity),
+                int(row.demand),
                 _days_label(row.days),
             ]
         )
         excel_row = ws.max_row
         for col in range(1, ncols + 1):
             ws.cell(row=excel_row, column=col).border = thin
-        ws.cell(row=excel_row, column=3).alignment = Alignment(horizontal="right")
-        ws.cell(row=excel_row, column=4).alignment = Alignment(horizontal="right")
+        for col in (3, 4, 5):
+            ws.cell(row=excel_row, column=col).alignment = Alignment(horizontal="right")
     ws.column_dimensions[get_column_letter(1)].width = 22
     ws.column_dimensions[get_column_letter(2)].width = 56
     ws.column_dimensions[get_column_letter(3)].width = 16
     ws.column_dimensions[get_column_letter(4)].width = 16
+    ws.column_dimensions[get_column_letter(5)].width = 16
     last_data_row = max(header_row, len(rows) + header_row)
     ws.auto_filter.ref = f"A{header_row}:{get_column_letter(ncols)}{last_data_row}"
     ws.freeze_panes = f"A{header_row + 1}"

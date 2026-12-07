@@ -391,6 +391,7 @@
           "<td>" + esc(row.sku) + "</td>" +
           "<td>" + esc(row.name) + "</td>" +
           '<td class="wh-num">' + esc(String(row.quantity == null ? 0 : row.quantity)) + "</td>" +
+          '<td class="wh-num">' + esc(String(row.demand == null ? 0 : row.demand)) + "</td>" +
           '<td class="wh-num">' + esc(stockCoverDays(row.days)) + "</td>" +
           "</tr>"
         );
@@ -402,7 +403,7 @@
     return (
       '<div class="wh-order-table-wrap">' +
       '<table class="wh-employees-table"><thead><tr>' +
-      "<th></th><th>Артикул</th><th>Название</th><th>Количество</th><th>Хватит, дней</th>" +
+      "<th></th><th>Артикул</th><th>Название</th><th>Количество</th><th>Потребность</th><th>Хватит, дней</th>" +
       "</tr></thead><tbody>" + body + "</tbody></table></div>"
     );
   }
@@ -504,10 +505,10 @@
         }
         root.innerHTML =
           '<div class="wh-route-card">' +
-          '<p class="wh-muted">Срок, на который хватит остатка. Количество и продажи за 30 дней берутся из отчёта «Потребность товаров»: ' +
-          "количество — сумма округов «Склад WB РФ», продажи — заказы WB. " +
+          '<p class="wh-muted">Срок, на который хватит остатка, и потребность. Количество — сумма округов «Склад WB РФ». ' +
+          "Потребность = продажи за 60 дней минус количество: столько товара нужно. " +
           "Дней = количество × 30 / продажи за 30 дней. Если продаж нет, в колонке «∞». " +
-          "Товары без остатка тоже в списке: срок у них 0 дней. Сейчас работает только Wildberries.</p>" +
+          "Товары без остатка тоже в списке. Сейчас работает только Wildberries.</p>" +
           '<form id="whStockWhForm" class="wh-reports-form">' +
           '<label><span>Маркетплейс</span><select id="whStockWhSource" required>' +
           sourceOptionsHtml(sources, "wb") +
