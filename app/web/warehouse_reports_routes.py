@@ -15,9 +15,10 @@ from app.product_demand_report import build_product_demand_report
 from app.repositories import InventoryRepository
 from app.sales_analysis import MARKETPLACES, MARKETPLACE_IDS, build_sales_analysis
 from app.sales_report import build_sales_report
-from app.stock_by_warehouse_report import (
-    build_stock_by_warehouse_report,
-    source_meta,
+from app.stock_by_warehouse_report import source_meta
+from app.stock_cover_report import (
+    build_stock_cover_report,
+    source_meta as stock_cover_source_meta,
 )
 from app.yandex_demand_report import build_yandex_product_demand_report
 from app.yandex_fbo_api import YandexFboApi
@@ -217,35 +218,68 @@ def register_warehouse_reports_routes(
             headers={"Content-Disposition": _attachment_disposition(filename)},
         )
 
+    def _stock_cover(source: str, *, with_workbook: bool):
+        return build_stock_cover_report(
+            catalog_repo,
+            source=source,
+            wb_api_token=wb_api_token,
+            with_workbook=with_workbook,
+        )
+
     @app.get("/api/warehouse/reports/stock-by-warehouse/meta")
     async def api_stock_by_warehouse_meta(
         _: WarehouseUserRow = Depends(require_warehouse_user),
     ) -> dict:
         return {
-            "sources": source_meta(),
-            "wb_configured": bool((wb_api_token or "").strip()),
+            "sources": stock_cover_source_meta(),
+            "formats": [
+                {"id": "web", "title": "Просмотр в браузере"},
+                {"id": "excel", "title": "Excel"},
+            ],
+            "wb_configured": is_value_configured(wb_api_token),
         }
+
+    @app.get("/api/warehouse/reports/stock-by-warehouse/data")
+    async def api_stock_by_warehouse_data(
+        source: str = Query(..., description="wb | yandex"),
+        _: WarehouseUserRow = Depends(require_warehouse_user),
+    ) -> dict:
+        def _run() -> dict:
+            result = _stock_cover(source, with_workbook=False)
+            payload = result.to_api()
+            payload["rows_count"] = len(result.rows)
+            return payload
+
+        try:
+            return await asyncio.to_thread(_run)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except TimeoutError as exc:
+            raise HTTPException(status_code=504, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=str(exc) or "Не удалось сформировать отчёт остатков",
+            ) from exc
 
     @app.get("/api/warehouse/reports/stock-by-warehouse/export")
     async def api_stock_by_warehouse_export(
-        source: str = Query(..., description="own | wb | yandex | ozon"),
+        source: str = Query(..., description="wb | yandex"),
         _: WarehouseUserRow = Depends(require_warehouse_user),
     ) -> Response:
         def _run() -> tuple[bytes, dict, str]:
-            result = build_stock_by_warehouse_report(
-                catalog_repo,
-                source=source,
-                wb_api_token=wb_api_token,
-            )
+            result = _stock_cover(source, with_workbook=True)
+            unlimited = sum(1 for row in result.rows if row.days is None)
             stats = {
                 "source": result.source_id,
                 "source_title": result.source_title,
                 "warehouse": result.warehouse_title,
+                "date_from": result.date_from,
+                "date_to": result.date_to,
                 "rows": len(result.rows),
-                "quantity": result.total_quantity,
-                "in_transit": result.total_in_transit,
-                "total": result.total_all,
-                "missing_name_count": result.missing_name_count,
+                "quantity": sum(row.quantity for row in result.rows),
+                "unlimited": unlimited,
+                "filename": result.filename,
             }
             return result.workbook_bytes, stats, result.filename
 
@@ -263,7 +297,7 @@ def register_warehouse_reports_routes(
         except RuntimeError as exc:
             raise HTTPException(
                 status_code=502,
-                detail=str(exc) or "Не удалось получить остатки WB",
+                detail=str(exc) or "Не удалось сформировать отчёт остатков",
             ) from exc
 
         return Response(

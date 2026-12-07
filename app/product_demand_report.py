@@ -419,6 +419,7 @@ def build_product_demand_report(
     fetch_wb_in_transit: FetchInTransitFn | None = None,
     fetch_wb_sales: FetchSalesFn | None = None,
     today: date | None = None,
+    with_workbook: bool = True,
 ) -> ProductDemandResult:
     stock = build_stock_by_warehouse_report(
         catalog_repo,
@@ -437,13 +438,15 @@ def build_product_demand_report(
     base_rows = expand_demand_stock_rows(stock.rows, sales, _catalog_sku_map(catalog_repo))
     rows = attach_demand_columns(base_rows, sales)
     missing = sum(1 for row in rows if row.name == MISSING_NAME)
-    workbook = build_demand_workbook(
-        rows,
-        source_title=stock.source_title,
-        warehouse_title=stock.warehouse_title,
-        date_from=date_from.isoformat(),
-        date_to=date_to.isoformat(),
-    )
+    workbook = b""
+    if with_workbook:
+        workbook = build_demand_workbook(
+            rows,
+            source_title=stock.source_title,
+            warehouse_title=stock.warehouse_title,
+            date_from=date_from.isoformat(),
+            date_to=date_to.isoformat(),
+        )
     return ProductDemandResult(
         source_id=stock.source_id,
         source_title=stock.source_title,

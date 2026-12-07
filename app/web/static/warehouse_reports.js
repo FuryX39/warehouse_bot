@@ -358,63 +358,124 @@
       .join("");
   }
 
+  function stockCoverErrorText(text, status) {
+    var detail = text || "HTTP " + status;
+    try {
+      var json = JSON.parse(text);
+      if (json && json.detail) detail = json.detail;
+    } catch (e2) {}
+    return typeof detail === "string" ? detail : "Не удалось сформировать отчёт";
+  }
+
+  function stockCoverThumb(imageUrl) {
+    var url = String(imageUrl || "").trim();
+    if (!url) return '<td class="wh-cat-thumb-cell"></td>';
+    return (
+      '<td class="wh-cat-thumb-cell">' +
+      '<img class="wh-cat-thumb" src="' + esc(url) + '" alt="" loading="lazy" ' +
+      'onerror="this.remove()" /></td>'
+    );
+  }
+
+  function stockCoverDays(days) {
+    if (days === null || days === undefined || days === "") return "∞";
+    return String(days);
+  }
+
+  function renderStockCoverTable(rows) {
+    var body = (rows || [])
+      .map(function (row) {
+        return (
+          "<tr>" +
+          stockCoverThumb(row.image_url) +
+          "<td>" + esc(row.sku) + "</td>" +
+          "<td>" + esc(row.name) + "</td>" +
+          '<td class="wh-num">' + esc(String(row.quantity == null ? 0 : row.quantity)) + "</td>" +
+          '<td class="wh-num">' + esc(stockCoverDays(row.days)) + "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+    if (!body) {
+      return '<p class="wh-muted">Нет товаров.</p>';
+    }
+    return (
+      '<div class="wh-order-table-wrap">' +
+      '<table class="wh-employees-table"><thead><tr>' +
+      "<th></th><th>Артикул</th><th>Название</th><th>Количество</th><th>Хватит, дней</th>" +
+      "</tr></thead><tbody>" + body + "</tbody></table></div>"
+    );
+  }
+
   function bindStockByWarehouse(root) {
     var form = root.querySelector("#whStockWhForm");
     var msg = root.querySelector("#whStockWhMsg");
+    var view = root.querySelector("#whStockWhView");
     if (!form) return;
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       msg.className = "wh-msg";
       msg.textContent = "";
+      if (view) view.innerHTML = "";
       var source = root.querySelector("#whStockWhSource").value;
+      var format = root.querySelector("#whStockWhFormat").value;
       if (!source) {
         msg.className = "wh-msg wh-msg-error";
-        msg.textContent = "Выберите источник остатков.";
+        msg.textContent = "Выберите маркетплейс.";
         return;
       }
       var submitBtn = root.querySelector("#whStockWhSubmit");
       submitBtn.disabled = true;
-      msg.textContent = "Запрашиваем остатки и поставки WB. Обычно это занимает до минуты.";
-      var url =
-        "/api/warehouse/reports/stock-by-warehouse/export?source=" + encodeURIComponent(source);
-      fetch(url, { credentials: "include" })
-        .then(function (r) {
-          var stats = parseHeaderJson("X-Stock-By-Warehouse-Stats", r.headers);
-          if (!r.ok) {
-            return r.text().then(function (text) {
-              var detail = text || "HTTP " + r.status;
-              try {
-                var json = JSON.parse(text);
-                if (json && json.detail) detail = json.detail;
-              } catch (e2) {}
-              throw new Error(typeof detail === "string" ? detail : "Не удалось сформировать отчёт");
+      msg.textContent =
+        "Запрашиваем остатки и продажи WB за 30 дней. Обычно это занимает несколько минут.";
+      var query = "source=" + encodeURIComponent(source);
+      if (format === "excel") {
+        fetch("/api/warehouse/reports/stock-by-warehouse/export?" + query, { credentials: "include" })
+          .then(function (r) {
+            var stats = parseHeaderJson("X-Stock-By-Warehouse-Stats", r.headers);
+            if (!r.ok) {
+              return r.text().then(function (text) {
+                throw new Error(stockCoverErrorText(text, r.status));
+              });
+            }
+            return r.blob().then(function (blob) {
+              return { blob: blob, stats: stats };
             });
-          }
-          return r.blob().then(function (blob) {
-            return { blob: blob, stats: stats };
+          })
+          .then(function (result) {
+            var stats = result.stats || {};
+            downloadBlob(result.blob, stats.filename || "ostatki_sklady_wb.xlsx");
+            msg.className = "wh-msg wh-msg-ok";
+            msg.textContent =
+              "Готово. Позиций: " +
+              (stats.rows || 0) +
+              ", количество: " +
+              (stats.quantity || 0) +
+              ". Файл скачан.";
+          })
+          .catch(function (err) {
+            msg.className = "wh-msg wh-msg-error";
+            msg.textContent = err.message || String(err);
+          })
+          .finally(function () {
+            submitBtn.disabled = false;
           });
-        })
-        .then(function (result) {
-          var stats = result.stats || {};
-          downloadBlob(result.blob, "ostatki_sklady_wb.xlsx");
-          var extra = "";
-          if (stats.missing_name_count) {
-            extra =
-              " Без названия в каталоге: " + stats.missing_name_count + " арт.";
-          }
+        return;
+      }
+      shell()
+        .fetchJson("/api/warehouse/reports/stock-by-warehouse/data?" + query)
+        .then(function (data) {
+          var rows = (data && data.rows) || [];
+          if (view) view.innerHTML = renderStockCoverTable(rows);
           msg.className = "wh-msg wh-msg-ok";
           msg.textContent =
-            "Готово. Позиций: " +
-            (stats.rows || 0) +
-            ", количество: " +
-            (stats.quantity || 0) +
-            ", в пути: " +
-            (stats.in_transit || 0) +
-            ", всего: " +
-            (stats.total || 0) +
-            "." +
-            extra +
-            " Файл скачан.";
+            "Позиций: " +
+            rows.length +
+            ". Продажи " +
+            ((data && data.date_from) || "") +
+            " — " +
+            ((data && data.date_to) || "") +
+            ".";
         })
         .catch(function (err) {
           msg.className = "wh-msg wh-msg-error";
@@ -443,19 +504,24 @@
         }
         root.innerHTML =
           '<div class="wh-route-card">' +
-          '<p class="wh-muted">Выгрузка остатков выбранного источника в Excel: артикул, название из каталога, количество на складе, в пути и всего. ' +
-          "Сейчас работает только «Склады WB»: остаток — сумма округов «Склад WB РФ …» (ЦФО, СФО и т.д.), без именных складов и «в пути». " +
-          "В пути — поставки FBO с 1 сентября 2026 в статусах «запланирована», «отгрузка разрешена», «отгружено на воротах». " +
-          "Всего — сумма остатка и в пути. Остальные источники появятся позже.</p>" +
+          '<p class="wh-muted">Срок, на который хватит остатка. Количество и продажи за 30 дней берутся из отчёта «Потребность товаров»: ' +
+          "количество — сумма округов «Склад WB РФ», продажи — заказы WB. " +
+          "Дней = количество × 30 / продажи за 30 дней. Если продаж нет, в колонке «∞». " +
+          "Товары без остатка тоже в списке: срок у них 0 дней. Сейчас работает только Wildberries.</p>" +
           '<form id="whStockWhForm" class="wh-reports-form">' +
-          '<label><span>Источник остатков</span><select id="whStockWhSource" required>' +
+          '<label><span>Маркетплейс</span><select id="whStockWhSource" required>' +
           sourceOptionsHtml(sources, "wb") +
           "</select></label>" +
+          '<label><span>Формат</span><select id="whStockWhFormat" required>' +
+          '<option value="web" selected>Просмотр в браузере</option>' +
+          '<option value="excel">Excel</option>' +
+          "</select></label>" +
           '<div class="wh-tools-actions">' +
-          '<button type="submit" class="wh-btn wh-btn-primary" id="whStockWhSubmit">Сформировать Excel</button>' +
+          '<button type="submit" class="wh-btn wh-btn-primary" id="whStockWhSubmit">Сформировать</button>' +
           "</div>" +
           "</form>" +
           '<p class="wh-msg" id="whStockWhMsg"></p>' +
+          '<div id="whStockWhView"></div>' +
           "</div>";
         bindStockByWarehouse(root);
       })
