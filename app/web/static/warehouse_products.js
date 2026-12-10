@@ -1290,7 +1290,9 @@
           '<div class="wh-form-row">' +
           '<div class="wh-form-wide"><label>Название</label><input type="text" id="whPrName" value="' + esc(p.name) + '" /></div>' +
           '<div class="wh-form-wide"><label>Изображение (ссылка)</label><input type="text" id="whPrImage" value="' + esc(p.image_url) + '" /></div>' +
-          '<div class="wh-form-wide"><label>Описание</label><input type="text" id="whPrDesc" value="' + esc(p.description) + '" /></div>' +
+          '<div class="wh-form-wide"><label>Описание</label><textarea id="whPrDesc" class="wh-product-desc" rows="6">' +
+          esc(p.description) +
+          "</textarea></div>" +
           '<div><label>Группа</label><select id="whPrGroup" data-prev="' + esc(p.group_id || "") + '">' + buildSelectOptions(meta.groups, p.group_id) + "</select></div>" +
           '<div><label>Страна</label><input type="text" id="whPrCountry" value="' + esc(p.country) + '" /></div>' +
           '<div><label>Артикул</label><input type="text" id="whPrSku" value="' + esc(p.sku) + '" /></div>' +
@@ -1425,6 +1427,17 @@
             }
           });
         }
+        var descEl = root.querySelector("#whPrDesc");
+        function fitProductDesc() {
+          if (!descEl) return;
+          descEl.style.height = "auto";
+          var next = Math.max(descEl.scrollHeight, 120);
+          var cap = Math.round(window.innerHeight * 0.7);
+          descEl.style.height = Math.min(next, cap) + "px";
+          descEl.style.overflowY = next > cap ? "auto" : "hidden";
+        }
+        fitProductDesc();
+        descEl.addEventListener("input", fitProductDesc);
         root.querySelector("#whCatSave").addEventListener("click", function () {
           saveProduct(root, productId);
         });

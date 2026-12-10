@@ -1156,6 +1156,20 @@ body.wh-body {
   font-size: 0.9rem;
 }
 
+.wh-form-row textarea.wh-product-desc {
+  width: 100%;
+  min-height: 7.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--wh-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  resize: vertical;
+  overflow: hidden;
+}
+
 .wh-form-checks {
   display: flex;
   flex-wrap: wrap;
