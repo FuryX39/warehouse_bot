@@ -193,10 +193,31 @@ def create_desktop_api_app(settings: Settings) -> FastAPI:
             return None
         return user
 
+    def _productivity_reader_only(user: WarehouseUserRow) -> bool:
+        if user.is_admin:
+            return False
+        granted = {
+            section: items
+            for section, items in (user.permissions or {}).items()
+            if items
+        }
+        return granted == {"employees": ["productivity"]}
+
     async def require_warehouse_user(request: Request) -> WarehouseUserRow:
         user = _warehouse_user_from_session(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Требуется вход в API (логин сотрудника склада)")
+        if _productivity_reader_only(user):
+            raise HTTPException(status_code=403, detail="Этот аккаунт может только читать выработку")
+        return user
+
+    async def require_productivity_reader(request: Request) -> WarehouseUserRow:
+        user = _warehouse_user_from_session(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Требуется вход в API (логин сотрудника склада)")
+        allowed = "productivity" in ((user.permissions or {}).get("employees") or [])
+        if not user.is_admin and not allowed:
+            raise HTTPException(status_code=403, detail="Недостаточно прав")
         return user
 
     def _login_user(login_n: str, password_n: str) -> WarehouseUserRow:
@@ -224,9 +245,15 @@ def create_desktop_api_app(settings: Settings) -> FastAPI:
             "is_active": user.is_active,
         }
 
+    def _session_user_for_work(request: Request) -> WarehouseUserRow | None:
+        user = _warehouse_user_from_session(request)
+        if user is not None and _productivity_reader_only(user):
+            raise HTTPException(status_code=403, detail="Этот аккаунт может только читать выработку")
+        return user
+
     require_tasks_access = make_require_tasks_access(
         settings.warehouse_tasks_api_token,
-        _warehouse_user_from_session,
+        _session_user_for_work,
     )
 
     @app.get("/")
@@ -305,7 +332,48 @@ def create_desktop_api_app(settings: Settings) -> FastAPI:
         user: WarehouseUserRow = Depends(require_warehouse_user),
     ) -> dict:
         _ = user
-        return {"employees": warehouse_users_repo.list_assignee_picker()}
+        employees = [
+            {
+                "id": int(row.id),
+                "display_name": row.display_name or row.login,
+            }
+            for row in warehouse_users_repo.list_users({"is_active": "true"})
+            if not _productivity_reader_only(row)
+        ]
+        return {"employees": employees}
+
+    @app.get("/api/v1/productivity/users")
+    async def api_productivity_users(
+        user: WarehouseUserRow = Depends(require_productivity_reader),
+    ) -> dict:
+        _ = user
+        users = [
+            {
+                "id": int(row.id),
+                "login": row.login,
+                "display_name": row.display_name or row.login,
+            }
+            for row in warehouse_users_repo.list_users({"is_active": "true"})
+            if not _productivity_reader_only(row)
+        ]
+        return {"users": users}
+
+    @app.get("/api/v1/productivity/users/{user_id}")
+    async def api_productivity_user_month(
+        user_id: int,
+        year: int | None = None,
+        month: int | None = None,
+        user: WarehouseUserRow = Depends(require_productivity_reader),
+    ) -> dict:
+        _ = user
+        try:
+            return productivity_repo.list_user_month(
+                user_id=user_id,
+                year=year,
+                month=month,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.put("/api/v1/productivity/packers")
     async def api_productivity_packers(

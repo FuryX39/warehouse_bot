@@ -74,3 +74,29 @@ def test_desktop_api_health_login_and_packing_my(db_url: str, tmp_path) -> None:
 
     assert client.get("/api/warehouse/fbs-packing/jobs").status_code == 404
     assert client.get("/api/warehouse/tasks/schema").status_code == 404
+
+    reader = users.create_user(
+        login="vyrobotka",
+        password="reader-secret",
+        display_name="Выработка API",
+        permissions={"employees": ["productivity"]},
+    )
+    reader_client = TestClient(create_desktop_api_app(settings))
+    reader_login = reader_client.post(
+        "/api/v1/login",
+        json={"login": "vyrobotka", "password": "reader-secret"},
+    )
+    assert reader_login.status_code == 200, reader_login.text
+    denied_packing = reader_client.get("/api/v1/fbs-packing/my")
+    assert denied_packing.status_code == 403
+    users_list = reader_client.get("/api/v1/productivity/users")
+    assert users_list.status_code == 200, users_list.text
+    assert users_list.json()["users"] == [
+        {"id": 1, "login": "packer", "display_name": "Упаковщик"},
+    ]
+    month = reader_client.get(f"/api/v1/productivity/users/{reader.id}?year=2026&month=10")
+    assert month.status_code == 200, month.text
+    assert month.json()["month"] == "2026-10"
+    assert month.json()["days"] == []
+    packer_denied = client.get("/api/v1/productivity/users")
+    assert packer_denied.status_code == 403

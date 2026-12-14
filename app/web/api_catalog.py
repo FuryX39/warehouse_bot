@@ -79,6 +79,18 @@ DESKTOP_CORE_ROUTES: list[dict[str, str]] = [
         "auth": "session",
     },
     {
+        "method": "GET",
+        "path": "/api/v1/productivity/users",
+        "summary": "Список сотрудников с ID для чтения выработки",
+        "auth": "session",
+    },
+    {
+        "method": "GET",
+        "path": "/api/v1/productivity/users/{user_id}",
+        "summary": "Выработка сотрудника за месяц, тот же ответ, что у /productivity/my",
+        "auth": "session",
+    },
+    {
         "method": "PUT",
         "path": "/api/v1/productivity/packers",
         "summary": "Назначить упаковщиков на событие выработки",
