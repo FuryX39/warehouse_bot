@@ -273,7 +273,11 @@ def create_desktop_api_app(settings: Settings) -> FastAPI:
 
     @app.get("/api/v1/login/users")
     async def api_login_users() -> dict:
-        users = warehouse_users_repo.list_users({"is_active": "true"})
+        users = [
+            user
+            for user in warehouse_users_repo.list_users({"is_active": "true"})
+            if not _productivity_reader_only(user)
+        ]
         return {
             "users": [
                 {

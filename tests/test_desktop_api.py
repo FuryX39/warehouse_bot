@@ -87,6 +87,8 @@ def test_desktop_api_health_login_and_packing_my(db_url: str, tmp_path) -> None:
         json={"login": "vyrobotka", "password": "reader-secret"},
     )
     assert reader_login.status_code == 200, reader_login.text
+    hidden = client.get("/api/v1/login/users")
+    assert hidden.json() == {"users": [{"login": "packer", "display_name": "Упаковщик"}]}
     denied_packing = reader_client.get("/api/v1/fbs-packing/my")
     assert denied_packing.status_code == 403
     users_list = reader_client.get("/api/v1/productivity/users")
