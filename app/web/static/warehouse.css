@@ -2031,7 +2031,8 @@ body.wh-body {
   max-width: 28rem;
 }
 
-.wh-crm-gtin-input {
+.wh-crm-gtin-input,
+.wh-cat-box-barcode {
   flex: 1;
   min-width: 10rem;
   padding: 0.45rem 0.6rem;

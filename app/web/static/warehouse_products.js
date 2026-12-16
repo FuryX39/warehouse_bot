@@ -1179,7 +1179,7 @@
     var qty = box.quantity != null && box.quantity !== "" ? box.quantity : 1;
     return (
       '<div class="wh-crm-component-row wh-cat-box-row">' +
-      '<input type="text" class="wh-crm-gtin-input wh-cat-box-barcode" value="' +
+      '<input type="text" class="wh-cat-box-barcode" value="' +
       esc(box.barcode || "") +
       '" placeholder="ШК короба" title="Штрихкод короба" />' +
       '<label class="wh-crm-qty-label">Товаров в коробе ' +
@@ -1547,7 +1547,7 @@
       barcodes.push({ barcode: code, label: label, group: group });
     });
     var gtins = [];
-    root.querySelectorAll(".wh-crm-gtin-input").forEach(function (inp) {
+    root.querySelectorAll("#whPrGtins .wh-crm-gtin-input").forEach(function (inp) {
       var gtin = inp.value.trim();
       if (gtin) gtins.push(gtin);
     });
