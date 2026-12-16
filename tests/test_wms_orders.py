@@ -724,3 +724,121 @@ def test_fbs_ship_confirm_returns_410(db_url: str, tmp_path) -> None:
     resp = client.post("/api/fbs/ship/confirm", data={"scope": "ozon", "code": "1234"})
     assert resp.status_code == 410
     assert "отключена" in resp.json()["detail"].lower()
+
+
+def test_order_activity_reads_saved_wave_and_shipment(db_url: str, tmp_path) -> None:
+    from sqlalchemy import select
+
+    from app.fbs_packing_repository import (
+        FbsPackingJob,
+        FbsPackingJobAssignee,
+        FbsPackingLine,
+        FbsPackingRepository,
+    )
+    from app.warehouse_order_activity import load_order_activity
+    from app.warehouse_shipments_repository import WarehouseShipment, WarehouseShipmentOrder
+    from app.warehouse_users_repository import WarehouseUser, WarehouseUsersRepository
+
+    stack = _wms_stack(db_url)
+    users = WarehouseUsersRepository(db_url)
+    users.init_schema()
+    packing = FbsPackingRepository(db_url, files_data_dir=tmp_path / "fbs")
+    packing.init_schema()
+    with Session(users.engine) as session:
+        session.add(
+            WarehouseUser(
+                login="packer",
+                password_hash="x",
+                display_name="Петров",
+                created_at_ts=1,
+                updated_at_ts=1,
+            )
+        )
+        session.commit()
+        user_id = int(session.scalar(select(WarehouseUser.id).where(WarehouseUser.login == "packer")))
+    with Session(packing.engine) as session:
+        job = FbsPackingJob(
+            marketplace="wildberries",
+            status="done",
+            created_at_ts=1_700_000_100,
+            updated_at_ts=1_700_000_500,
+        )
+        session.add(job)
+        session.flush()
+        session.add(FbsPackingJobAssignee(job_id=int(job.id), user_id=user_id))
+        session.add(
+            FbsPackingLine(
+                job_id=int(job.id),
+                order_id="ACT-1",
+                sku="SKU-A",
+                status="done",
+                printed_at_ts=1_700_000_200,
+                done_at_ts=1_700_000_300,
+                done_by_user_id=user_id,
+            )
+        )
+        session.add(
+            FbsPackingLine(
+                job_id=int(job.id),
+                order_id="ACT-1",
+                sku="SKU-A",
+                status="done",
+                printed_at_ts=1_700_000_210,
+                done_at_ts=1_700_000_400,
+                done_by_user_id=user_id,
+            )
+        )
+        session.commit()
+        job_id = int(job.id)
+
+    stack["orders"].upsert_from_posting(
+        source="wildberries",
+        posting_id="ACT-1",
+        warehouse_id=stack["wh_id"],
+        lines=[{"sku": "SKU-A", "quantity": 2, "name": ""}],
+        now_ts=1_700_000_000,
+    )
+    order = stack["orders"].get_by_posting("wildberries", "ACT-1")
+    stack["orders"].set_packing_job([order.id], job_id)
+    with Session(stack["shipments"].engine) as session:
+        ship = WarehouseShipment(
+            number="ОТ-00077",
+            title="Отгрузка волны",
+            status="posted",
+            origin="wave",
+            created_at_ts=1_700_000_600,
+            posted_at_ts=1_700_000_700,
+        )
+        session.add(ship)
+        session.flush()
+        session.add(WarehouseShipmentOrder(shipment_id=int(ship.id), order_id=int(order.id)))
+        session.commit()
+
+    fresh = stack["orders"].get_order(order.id)
+    activity = load_order_activity(stack["orders"].engine, fresh)
+    assert activity["reserve_at_ts"] == 1_700_000_000
+    assert activity["wave"]["id"] == job_id
+    assert activity["wave"]["marketplace"] == "wildberries"
+    assert activity["wave"]["status"] == "done"
+    assert activity["wave"]["created_at_ts"] == 1_700_000_100
+    assert activity["wave"]["packer_names"] == ["Петров"]
+    assert activity["packing"]["total"] == 2
+    assert activity["packing"]["done"] == 2
+    assert activity["packing"]["printed_at_ts"] == 1_700_000_200
+    assert activity["packing"]["packed_at_ts"] == 1_700_000_400
+    assert activity["packing"]["packer_names"] == ["Петров"]
+    assert activity["shipment"]["number"] == "ОТ-00077"
+    assert activity["shipment"]["posted_at_ts"] == 1_700_000_700
+
+    bare = stack["orders"].upsert_from_posting(
+        source="manual",
+        posting_id="MAN-1",
+        warehouse_id=stack["wh_id"],
+        lines=[{"sku": "SKU-A", "quantity": 1, "name": ""}],
+        now_ts=1_700_000_050,
+    )
+    quiet = load_order_activity(stack["orders"].engine, bare)
+    assert quiet["reserve_at_ts"] == 1_700_000_050
+    assert quiet["wave"] is None
+    assert quiet["packing"] is None
+    assert quiet["shipment"] is None

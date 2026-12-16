@@ -60,6 +60,91 @@
     return id || "—";
   }
 
+  function marketplaceLabel(id) {
+    if (id === "ozon") return "Ozon";
+    if (id === "wildberries") return "Wildberries";
+    if (id === "yandex_market" || id === "yandex") return "Яндекс Маркет";
+    return id || "—";
+  }
+
+  function jobStatusLabel(id) {
+    if (id === "open") return "открыта";
+    if (id === "in_progress") return "собирается";
+    if (id === "done") return "собрана";
+    if (id === "cancelled") return "отменена";
+    return id || "—";
+  }
+
+  function joinNames(names) {
+    var list = [];
+    (names || []).forEach(function (name) {
+      var text = String(name || "").trim();
+      if (text && list.indexOf(text) < 0) list.push(text);
+    });
+    return list.join(", ");
+  }
+
+  function fulfillmentHtml(order) {
+    var activity = order.activity || {};
+    var reserveLabel = order.source && order.source !== "manual" ? "В резерве с" : "Создан";
+    var wave = activity.wave;
+    var packing = activity.packing;
+    var shipment = activity.shipment;
+    var waveText = "не попадала";
+    if (wave) {
+      waveText =
+        "№ " +
+        esc(wave.id) +
+        " · " +
+        esc(marketplaceLabel(wave.marketplace)) +
+        " · " +
+        esc(jobStatusLabel(wave.status)) +
+        " · создана " +
+        esc(formatTs(wave.created_at_ts));
+      var wavePackers = joinNames(wave.packer_names);
+      if (wavePackers) waveText += " · " + esc(wavePackers);
+    }
+    var packText = wave ? "в волне нет строк этого заказа" : "—";
+    if (packing && packing.total) {
+      if ((packing.cancelled || 0) === packing.total) {
+        packText = "строки отменены";
+      } else {
+        var active = packing.total - (packing.cancelled || 0);
+        packText = "собрано " + esc(packing.done) + " из " + esc(active);
+        if (packing.packed_at_ts) packText += " · " + esc(formatTs(packing.packed_at_ts));
+        else if (packing.printed_at_ts) packText += " · ярлык " + esc(formatTs(packing.printed_at_ts));
+        var packedBy = joinNames(packing.packer_names);
+        if (packedBy) packText += " · " + esc(packedBy);
+        if (packing.cancelled) packText += " · отменено " + esc(packing.cancelled);
+      }
+    }
+    var shipText = "нет";
+    if (shipment) {
+      shipText = esc(shipment.number || "отгрузка");
+      if (shipment.title) shipText += " · " + esc(shipment.title);
+      if (shipment.status === "posted" && shipment.posted_at_ts) {
+        shipText += " · проведена " + esc(formatTs(shipment.posted_at_ts));
+      } else if (shipment.status === "draft") {
+        shipText += " · черновик";
+      } else if (shipment.status) {
+        shipText += " · " + esc(shipment.status);
+      }
+    }
+    return (
+      "<dt>" +
+      reserveLabel +
+      "</dt><dd>" +
+      esc(formatTs(activity.reserve_at_ts || order.created_at_ts)) +
+      "</dd><dt>Волна</dt><dd>" +
+      waveText +
+      "</dd><dt>Сборка</dt><dd>" +
+      packText +
+      "</dd><dt>Отгрузка</dt><dd>" +
+      shipText +
+      "</dd>"
+    );
+  }
+
   function formatMoney(n) {
     if (n == null || n === "") return "—";
     var num = Number(n);
@@ -361,7 +446,7 @@
     var title = isNew ? "Новый заказ покупателя" : esc(order.number) + " · " + esc(statusLabel(order.status));
     var postingHtml = isNew
       ? ""
-      : "<dt>Отправление</dt><dd>" + esc(order.posting_id || "—") + "</dd>";
+      : "<dt>Отправление</dt><dd>" + esc(order.posting_id || "—") + "</dd>" + fulfillmentHtml(order);
     var backdrop = document.createElement("div");
     backdrop.className = "wh-modal-backdrop wh-order-modal";
     backdrop.innerHTML =

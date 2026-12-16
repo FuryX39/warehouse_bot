@@ -96,7 +96,16 @@ class WarehouseShipmentsRepository:
         self.movement_repo = movement_repo
 
     def init_schema(self) -> None:
+        from sqlalchemy import text
+
         _Base.metadata.create_all(self.engine)
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_warehouse_shipment_orders_order_id "
+                    "ON warehouse_shipment_orders (order_id)"
+                )
+            )
 
     def _next_number(self, session: Session) -> str:
         max_n = 0

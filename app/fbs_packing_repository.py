@@ -227,6 +227,15 @@ class FbsPackingRepository:
         _Base.metadata.create_all(self.engine)
         self._migrate_cis_columns()
         ensure_boolean_column(self.engine, "fbs_packing_jobs", "honest_sign_1c")
+        from sqlalchemy import text
+
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_fbs_packing_lines_job_order "
+                    "ON fbs_packing_lines (job_id, order_id)"
+                )
+            )
 
     def _migrate_cis_columns(self) -> None:
         from sqlalchemy import inspect, text

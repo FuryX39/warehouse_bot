@@ -11,6 +11,7 @@ from app.crm_repository import CrmRepository
 from app.warehouse_orders_repository import ORDERS_LIST_PAGE_SIZE, WarehouseOrdersRepository
 from app.warehouse_shipments_repository import WarehouseShipmentsRepository
 from app.warehouse_users_repository import WarehouseUserRow
+from app.warehouse_order_activity import load_order_activity
 from app.warehouse_wave import annotate_jobs_with_wms_ship_status, resolve_packing_job_ship_flags
 
 
@@ -135,7 +136,9 @@ def register_warehouse_wms_routes(
         row = orders_repo.get_order(order_id)
         if row is None:
             raise HTTPException(status_code=404, detail="Заказ не найден")
-        return {"order": orders_repo.to_dict(row)}
+        payload = orders_repo.to_dict(row)
+        payload["activity"] = load_order_activity(orders_repo.engine, row)
+        return {"order": payload}
 
     @app.post("/api/warehouse/orders")
     async def api_orders_create(
