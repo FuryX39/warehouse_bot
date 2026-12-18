@@ -104,7 +104,9 @@ def test_expand_demand_adds_catalog_and_sales_without_stock() -> None:
 
 def test_demand_report_includes_catalog_and_sales_without_stock(db_url: str) -> None:
     catalog = _catalog(db_url)
-    catalog.create_product({"name": "NanoGlass", "sku": "SS100", "code": "00100"})
+    catalog.create_product(
+        {"name": "NanoGlass", "sku": "SS100", "code": "00100", "flammable": True}
+    )
     catalog.create_product({"name": "CatalogOnly", "sku": "SS300", "code": "00300"})
     result = build_product_demand_report(
         catalog,
@@ -136,6 +138,7 @@ def test_demand_report_includes_catalog_and_sales_without_stock(db_url: str) -> 
     assert [cell.value for cell in sheet[5]] == [
         "Артикул",
         "Название",
+        "Горючее",
         "Количество",
         "В пути",
         "Всего",
@@ -146,9 +149,9 @@ def test_demand_report_includes_catalog_and_sales_without_stock(db_url: str) -> 
         "Продажи за 90 дней",
         "Продажи минус остатки за 90 дней",
     ]
-    assert [cell.value for cell in sheet[6]] == ["ghost", MISSING_NAME, 0, 0, 0, 99, 99, 198, 198, 297, 297]
-    assert [cell.value for cell in sheet[7]] == ["NEW-SKU", MISSING_NAME, 7, 0, 7, 0, -7, 0, -7, 0, -7]
-    assert [cell.value for cell in sheet[8]] == ["SS100", "NanoGlass", 13, 5, 18, 10, -8, 20, 2, 30, 12]
-    assert [cell.value for cell in sheet[9]] == ["SS300", "CatalogOnly", 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert [cell.value for cell in sheet[6]] == ["ghost", MISSING_NAME, "Нет", 0, 0, 0, 99, 99, 198, 198, 297, 297]
+    assert [cell.value for cell in sheet[7]] == ["NEW-SKU", MISSING_NAME, "Нет", 7, 0, 7, 0, -7, 0, -7, 0, -7]
+    assert [cell.value for cell in sheet[8]] == ["SS100", "NanoGlass", "Да", 13, 5, 18, 10, -8, 20, 2, 30, 12]
+    assert [cell.value for cell in sheet[9]] == ["SS300", "CatalogOnly", "Нет", 0, 0, 0, 0, 0, 0, 0, 0, 0]
     assert sheet[10][0].value == "Итого"
-    assert [sheet[10][n].value for n in range(2, 11)] == [20, 5, 25, 109, 84, 218, 193, 327, 302]
+    assert [sheet[10][n].value for n in range(3, 12)] == [20, 5, 25, 109, 84, 218, 193, 327, 302]

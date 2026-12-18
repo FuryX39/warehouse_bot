@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
@@ -61,6 +61,7 @@ class ProductDemandRow:
     remain_60: int
     sales_90: int
     remain_90: int
+    flammable: bool = False
 
 
 @dataclass(frozen=True)
@@ -239,6 +240,7 @@ def _catalog_sku_map(catalog_repo: CatalogRepository) -> dict[str, dict[str, str
         out[sku.casefold()] = {
             "sku": sku,
             "name": str(getattr(product, "name", "") or "").strip(),
+            "flammable": "1" if bool(getattr(product, "flammable", False)) else "0",
         }
     return out
 
@@ -335,6 +337,18 @@ def attach_demand_columns(
     return out
 
 
+def _with_flammable(
+    row: ProductDemandRow,
+    catalog_by_sku: dict[str, dict[str, str]],
+) -> ProductDemandRow:
+    item = catalog_by_sku.get(str(row.sku).casefold()) or {}
+    return replace(row, flammable=str(item.get("flammable") or "") == "1")
+
+
+def _flammable_label(row: ProductDemandRow) -> str:
+    return "Да" if row.flammable else "Нет"
+
+
 def build_demand_workbook(
     rows: list[ProductDemandRow],
     *,
@@ -342,6 +356,7 @@ def build_demand_workbook(
     warehouse_title: str,
     date_from: str,
     date_to: str,
+    include_flammable: bool = False,
 ) -> bytes:
     wb = Workbook()
     ws = wb.active
@@ -354,12 +369,15 @@ def build_demand_workbook(
         top=Side(style="thin", color="D8DEE9"),
         bottom=Side(style="thin", color="D8DEE9"),
     )
-    ncols = len(_HEADERS)
+    headers = list(_HEADERS)
+    if include_flammable:
+        headers.insert(2, "Горючее")
+    ncols = len(headers)
     ws.append(["Источник", _excel_safe_text(source_title)])
     ws.append(["Склад", _excel_safe_text(warehouse_title)])
     ws.append(["Продажи за 30 дней", f"{date_from} — {date_to}"])
     ws.append([])
-    ws.append(list(_HEADERS))
+    ws.append(headers)
     header_row = ws.max_row
     for col in range(1, ncols + 1):
         cell = ws.cell(row=header_row, column=col)
@@ -381,26 +399,34 @@ def build_demand_workbook(
             int(row.sales_90),
             int(row.remain_90),
         ]
-        ws.append([_excel_safe_text(row.sku), _excel_safe_text(row.name), *values])
+        prefix = [_excel_safe_text(row.sku), _excel_safe_text(row.name)]
+        if include_flammable:
+            prefix.append(_flammable_label(row))
+        ws.append([*prefix, *values])
         excel_row = ws.max_row
         for col in range(1, ncols + 1):
             ws.cell(row=excel_row, column=col).border = thin
         for i, value in enumerate(values):
             totals[i] += value
     if rows:
-        ws.append(["Итого", "", *totals])
+        total_prefix = ["Итого", "", ""] if include_flammable else ["Итого", ""]
+        ws.append([*total_prefix, *totals])
         total_row = ws.max_row
         for col in range(1, ncols + 1):
             cell = ws.cell(row=total_row, column=col)
             cell.font = header_font
             cell.border = thin
-        for col in range(3, ncols + 1):
+        first_number = 4 if include_flammable else 3
+        for col in range(first_number, ncols + 1):
             ws.cell(row=total_row, column=col).alignment = Alignment(horizontal="right")
     ws.column_dimensions[get_column_letter(1)].width = 22
     ws.column_dimensions[get_column_letter(2)].width = 56
-    for col in range(3, 6):
+    number_start = 4 if include_flammable else 3
+    if include_flammable:
+        ws.column_dimensions[get_column_letter(3)].width = 14
+    for col in range(number_start, number_start + 3):
         ws.column_dimensions[get_column_letter(col)].width = 14
-    for col in range(6, ncols + 1):
+    for col in range(number_start + 3, ncols + 1):
         ws.column_dimensions[get_column_letter(col)].width = 28
     last_data_row = max(header_row, len(rows) + header_row)
     ws.auto_filter.ref = f"A{header_row}:{get_column_letter(ncols)}{last_data_row}"
@@ -435,8 +461,12 @@ def build_product_demand_report(
         sales = {}
     else:
         sales = fetch_wb_sales_by_sku(wb_api_token, date_from, date_to)
-    base_rows = expand_demand_stock_rows(stock.rows, sales, _catalog_sku_map(catalog_repo))
-    rows = attach_demand_columns(base_rows, sales)
+    catalog_by_sku = _catalog_sku_map(catalog_repo)
+    base_rows = expand_demand_stock_rows(stock.rows, sales, catalog_by_sku)
+    rows = [
+        _with_flammable(row, catalog_by_sku)
+        for row in attach_demand_columns(base_rows, sales)
+    ]
     missing = sum(1 for row in rows if row.name == MISSING_NAME)
     workbook = b""
     if with_workbook:
@@ -446,6 +476,7 @@ def build_product_demand_report(
             warehouse_title=stock.warehouse_title,
             date_from=date_from.isoformat(),
             date_to=date_to.isoformat(),
+            include_flammable=True,
         )
     return ProductDemandResult(
         source_id=stock.source_id,
