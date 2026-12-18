@@ -23,6 +23,7 @@ from app.catalog_price_type_import import (
 )
 from app.barcode_label_pdf import generate_barcode_label_pdf
 from app.catalog_repository import CATALOG_LIST_PAGE_SIZE, CatalogRepository
+from app.marketplace_card_description import normalize_marketplace_targets, push_description
 from app.crm_repository import CrmRepository
 from app.marking.cis import remap_jcuken_to_qwerty
 from app.warehouse_stock_repository import WarehouseStockRepository
@@ -51,6 +52,7 @@ def register_warehouse_catalog_routes(
     require_warehouse_user,
     stock_repo: WarehouseStockRepository | None = None,
     crm_repo: CrmRepository | None = None,
+    marketplace_adapters: dict | None = None,
 ) -> None:
     @app.get("/api/warehouse/catalog/meta")
     async def api_catalog_meta(
@@ -637,6 +639,50 @@ def register_warehouse_catalog_routes(
             if skus:
                 stock_repo.recalculate_skus(skus)
         return {"product": catalog_repo.product_to_dict(row)}
+
+    @app.post("/api/warehouse/catalog/products/{product_id}/description/push")
+    async def api_catalog_push_description(
+        product_id: int,
+        body: dict,
+        _: WarehouseUserRow = Depends(require_warehouse_user),
+    ) -> dict:
+        payload = body if isinstance(body, dict) else {}
+        try:
+            targets = normalize_marketplace_targets(payload.get("marketplaces"))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if "description" not in payload:
+            current = catalog_repo.get_product(product_id)
+            if current is None:
+                raise HTTPException(status_code=404, detail="Товар не найден")
+            description = str(current.description or "")
+        else:
+            description = str(payload.get("description") or "")
+        if not description.strip():
+            raise HTTPException(status_code=400, detail="Описание пустое")
+        try:
+            row = await asyncio.to_thread(
+                catalog_repo.set_product_description, product_id, description.strip()
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if row is None:
+            raise HTTPException(status_code=404, detail="Товар не найден")
+        sku = str(row.sku or "").strip()
+        if not sku:
+            raise HTTPException(status_code=400, detail="У товара нет артикула")
+        results = await asyncio.to_thread(
+            push_description,
+            sku=sku,
+            description=str(row.description or ""),
+            marketplaces=targets,
+            adapters=marketplace_adapters or {},
+        )
+        return {
+            "ok": all(bool(item.get("ok")) for item in results),
+            "results": results,
+            "product": catalog_repo.product_to_dict(row),
+        }
 
     @app.delete("/api/warehouse/catalog/products/{product_id}")
     async def api_catalog_delete_product(

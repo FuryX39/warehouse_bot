@@ -47,6 +47,59 @@ _WB_NO_RESERVE_STATUSES = frozenset(
 )
 
 
+def wb_card_description_payload(card: dict, description: str) -> dict:
+    """Тело /content/v2/cards/update: новое описание и текущие поля карточки."""
+    sizes: list[dict] = []
+    for size in card.get("sizes") or []:
+        if not isinstance(size, dict):
+            continue
+        entry: dict = {
+            "techSize": str(size.get("techSize") or ""),
+            "wbSize": str(size.get("wbSize") or ""),
+            "skus": [str(sku) for sku in (size.get("skus") or []) if str(sku).strip()],
+        }
+        if size.get("chrtID") is not None:
+            entry["chrtID"] = size.get("chrtID")
+        sizes.append(entry)
+    if not sizes:
+        raise ValueError("У карточки Wildberries нет размеров, описание не отправлено")
+    characteristics: list[dict] = []
+    for item in card.get("characteristics") or []:
+        if not isinstance(item, dict) or item.get("id") is None:
+            continue
+        characteristics.append({"id": item.get("id"), "value": item.get("value")})
+    dims = card.get("dimensions") if isinstance(card.get("dimensions"), dict) else {}
+    dimensions: dict = {}
+    for key in ("length", "width", "height", "weightBrutto"):
+        if key in dims and dims.get(key) is not None:
+            dimensions[key] = dims.get(key)
+    payload: dict = {
+        "nmID": card.get("nmID"),
+        "vendorCode": card.get("vendorCode"),
+        "brand": card.get("brand") or "",
+        "title": card.get("title") or "",
+        "description": description,
+        "dimensions": dimensions,
+        "characteristics": characteristics,
+        "sizes": sizes,
+    }
+    documents = card.get("documents")
+    if isinstance(documents, list):
+        payload["documents"] = documents
+    return payload
+
+
+def _wb_error_text(response: requests.Response | None) -> str:
+    if response is None:
+        return "Wildberries не ответил"
+    body = (response.text or "").strip()
+    if len(body) > 500:
+        body = body[:500] + "…"
+    if body:
+        return f"Wildberries: {response.status_code} {body}"
+    return f"Wildberries: {response.status_code}"
+
+
 def _wb_http_error(response: requests.Response) -> requests.HTTPError:
     body = (response.text or "").strip()
     if len(body) > 800:
@@ -1179,6 +1232,83 @@ class WildberriesAdapter(MarketplaceAdapter):
             "items",
             "data",
         )
+
+    def update_card_description(self, vendor_code: str, description: str) -> str:
+        """Меняет описание карточки WB. Остальные поля перечитываются и отправляются как есть."""
+        sku = str(vendor_code or "").strip()
+        if not sku:
+            raise ValueError("У товара нет артикула")
+        if not self._content_token:
+            raise ValueError("Нет токена контента Wildberries")
+        cards = self._find_content_cards(sku)
+        if not cards:
+            raise ValueError(f"Карточка Wildberries с артикулом {sku} не найдена")
+        updated: list[str] = []
+        for card in cards:
+            payload = wb_card_description_payload(card, description)
+            self._post_content_card_update(payload)
+            nm_id = card.get("nmID")
+            if nm_id is not None:
+                updated.append(str(nm_id))
+        if len(updated) <= 1:
+            return "Описание обновлено"
+        return "Описание обновлено в карточках " + ", ".join(updated)
+
+    def _content_headers(self) -> dict[str, str]:
+        return {"Authorization": self._content_token, "Content-Type": "application/json"}
+
+    def _find_content_cards(self, vendor_code: str) -> list[dict]:
+        wanted = vendor_code.casefold()
+        response = self._content_request(
+            "POST",
+            f"{_CONTENT_BASE}/content/v2/get/cards/list",
+            json={
+                "settings": {
+                    "cursor": {"limit": 100},
+                    "filter": {"textSearch": vendor_code, "withPhoto": -1},
+                }
+            },
+        )
+        data = response.json() or {}
+        found: list[dict] = []
+        for card in data.get("cards") or []:
+            if not isinstance(card, dict):
+                continue
+            code = str(card.get("vendorCode") or "").strip()
+            if code.casefold() == wanted:
+                found.append(card)
+        return found
+
+    def _post_content_card_update(self, payload: dict) -> None:
+        response = self._content_request(
+            "POST",
+            f"{_CONTENT_BASE}/content/v2/cards/update",
+            json=[payload],
+        )
+        try:
+            body = response.json()
+        except Exception:
+            body = {}
+        if isinstance(body, dict) and body.get("error"):
+            text = str(body.get("errorText") or body.get("additionalErrors") or "").strip()
+            raise ValueError(text or "Wildberries не принял описание")
+
+    def _content_request(self, method: str, url: str, *, json: object) -> requests.Response:
+        response: requests.Response | None = None
+        for attempt in range(4):
+            response = _wb_request(
+                method,
+                url,
+                headers=self._content_headers(),
+                json=json,
+                timeout=90,
+            )
+            if response.status_code != 429:
+                break
+            time.sleep(min(6 * (attempt + 1), 20))
+        if response is None or not response.ok:
+            raise ValueError(_wb_error_text(response))
+        return response
 
     def fetch_fbw_supply_packages(self, supply_id: str | int) -> list[dict]:
         sid = _parse_fbw_supply_id(supply_id)

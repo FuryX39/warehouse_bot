@@ -1,4 +1,5 @@
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -694,3 +695,72 @@ class OzonAdapter(MarketplaceAdapter):
             return "ship"
         logger.warning("Ozon posting %s unknown status=%s", pid, status)
         return None
+
+    def update_offer_description(self, offer_id: str, description: str) -> str:
+        """Меняет аннотацию карточки Ozon (характеристика 4191), остальные поля не трогает."""
+        offer = str(offer_id or "").strip()
+        if not offer:
+            raise ValueError("У товара нет артикула")
+        if not self.is_configured():
+            raise ValueError("Ozon не настроен")
+        known = self._resolve_product_ids([offer], self._headers())
+        if offer not in known:
+            lowered = {key.casefold(): key for key in known}
+            if offer.casefold() not in lowered:
+                raise ValueError(f"Карточка Ozon с артикулом {offer} не найдена")
+            offer = lowered[offer.casefold()]
+        created = self._post_json(
+            "/v1/product/attributes/update",
+            {
+                "items": [
+                    {
+                        "offer_id": offer,
+                        "attributes": [
+                            {
+                                "complex_id": 0,
+                                "id": 4191,
+                                "values": [{"dictionary_value_id": 0, "value": description}],
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
+        task_id = created.get("task_id")
+        if not task_id:
+            raise ValueError("Ozon не вернул задание на обновление описания")
+        last_status = ""
+        for attempt in range(5):
+            if attempt:
+                time.sleep(1.5)
+            info = self._post_json("/v1/product/import/info", {"task_id": int(task_id)})
+            result = info.get("result") if isinstance(info.get("result"), dict) else info
+            items = result.get("items") if isinstance(result, dict) else None
+            item = items[0] if isinstance(items, list) and items else {}
+            if not isinstance(item, dict):
+                item = {}
+            last_status = str(item.get("status") or "").strip().lower()
+            if last_status in {"imported", "processed"}:
+                return "Описание обновлено"
+            if last_status in {"failed", "skipped"}:
+                raise ValueError(_ozon_item_error(item) or "Ozon не обновил описание")
+        if last_status in {"", "pending", "processing"}:
+            return "Задание принято, Ozon обновит карточку в течение нескольких минут"
+        raise ValueError(_ozon_item_error({"status": last_status}) or "Ozon не обновил описание")
+
+
+def _ozon_item_error(item: dict) -> str:
+    parts: list[str] = []
+    for err in item.get("errors") or []:
+        if isinstance(err, dict):
+            text = str(err.get("description") or err.get("message") or err.get("code") or "").strip()
+        else:
+            text = str(err).strip()
+        if text:
+            parts.append(text)
+    status = str(item.get("status") or "").strip()
+    if parts:
+        return "Ozon: " + "; ".join(parts)
+    if status:
+        return f"Ozon: {status}"
+    return ""

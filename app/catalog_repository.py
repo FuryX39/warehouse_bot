@@ -132,6 +132,7 @@ class CatalogProduct(_Base):
     )
     has_shelf_life: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     shelf_life_years: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    flammable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     tnved: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     okpd2: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     created_at_ts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -267,6 +268,7 @@ class CatalogProductRow:
     volume_manual: bool = False
     has_shelf_life: bool = False
     shelf_life_years: int = 0
+    flammable: bool = False
     tnved: str = ""
     okpd2: str = ""
     barcodes: list[dict[str, str]] = field(default_factory=list)
@@ -427,6 +429,7 @@ class CatalogRepository:
         self._migrate_barcode_group()
         self._migrate_product_dimensions()
         self._migrate_product_shelf_life()
+        self._migrate_product_flammable()
         self._migrate_product_tnved()
         self._migrate_product_okpd2()
         self._cleanup_orphan_product_rows()
@@ -594,6 +597,32 @@ class CatalogRepository:
                             "ADD COLUMN shelf_life_years INTEGER NOT NULL DEFAULT 0"
                         )
                     )
+            session.commit()
+
+    def _migrate_product_flammable(self) -> None:
+        from sqlalchemy import inspect, text
+
+        if "catalog_products" not in inspect(self.engine).get_table_names():
+            return
+        cols = {c["name"] for c in inspect(self.engine).get_columns("catalog_products")}
+        if "flammable" in cols:
+            return
+        dialect = self.engine.dialect.name
+        with Session(self.engine) as session:
+            if dialect == "postgresql":
+                session.execute(
+                    text(
+                        "ALTER TABLE catalog_products "
+                        "ADD COLUMN IF NOT EXISTS flammable BOOLEAN NOT NULL DEFAULT FALSE"
+                    )
+                )
+            else:
+                session.execute(
+                    text(
+                        "ALTER TABLE catalog_products "
+                        "ADD COLUMN flammable BOOLEAN NOT NULL DEFAULT FALSE"
+                    )
+                )
             session.commit()
 
     def _migrate_product_tnved(self) -> None:
@@ -1621,6 +1650,21 @@ class CatalogRepository:
     def create_product(self, data: dict[str, Any]) -> CatalogProductRow:
         return self._save_product(None, data)
 
+    def set_product_description(self, product_id: int, description: str) -> CatalogProductRow | None:
+        """Меняет только описание, остальные поля карточки не трогает."""
+        text = str(description or "")
+        if len(text) > 8192:
+            raise ValueError("Описание длиннее 8192 символов")
+        now = int(time.time())
+        with Session(self.engine) as session:
+            row = session.get(CatalogProduct, int(product_id))
+            if row is None:
+                return None
+            row.description = text
+            row.updated_at_ts = now
+            session.commit()
+        return self.get_product(int(product_id))
+
     def update_product(self, product_id: int, data: dict[str, Any]) -> CatalogProductRow | None:
         with Session(self.engine) as session:
             if session.get(CatalogProduct, int(product_id)) is None:
@@ -1948,6 +1992,8 @@ class CatalogRepository:
             row.shelf_life_years = years
         else:
             row.shelf_life_years = 0
+        if "flammable" in data:
+            row.flammable = _truthy(data.get("flammable"))
 
     def _normalize_links(self, raw: list) -> list[dict[str, str]]:
         out: list[dict[str, str]] = []
@@ -2586,6 +2632,7 @@ class CatalogRepository:
             barcode_count=barcode_count,
             has_shelf_life=bool(row.has_shelf_life),
             shelf_life_years=int(row.shelf_life_years or 0),
+            flammable=bool(row.flammable),
             tnved=row.tnved or "",
             okpd2=row.okpd2 or "",
             links=links,
@@ -2618,6 +2665,7 @@ class CatalogRepository:
             "marking_type_name": row.marking_type_name,
             "has_shelf_life": bool(row.has_shelf_life),
             "shelf_life_years": int(row.shelf_life_years or 0),
+            "flammable": bool(row.flammable),
             "tnved": row.tnved or "",
             "okpd2": row.okpd2 or "",
             "barcode_count": row.barcode_count,

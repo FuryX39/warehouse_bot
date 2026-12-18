@@ -1229,6 +1229,7 @@
           marking_type_id: defaultMarkingId(),
           has_shelf_life: false,
           shelf_life_years: 0,
+          flammable: false,
           barcodes: [],
           gtins: [],
           boxes: [],
@@ -1292,7 +1293,18 @@
           '<div class="wh-form-wide"><label>Изображение (ссылка)</label><input type="text" id="whPrImage" value="' + esc(p.image_url) + '" /></div>' +
           '<div class="wh-form-wide"><label>Описание</label><textarea id="whPrDesc" class="wh-product-desc" rows="6">' +
           esc(p.description) +
-          "</textarea></div>" +
+          "</textarea>" +
+          (productId
+            ? '<div class="wh-desc-push">' +
+              '<p class="wh-muted">Отправить это описание в карточку маркетплейса. Артикул должен совпадать с карточкой площадки.</p>' +
+              '<div class="wh-desc-push-btns" id="whPrDescPush">' +
+              '<button type="button" class="wh-btn wh-btn-sm" data-desc-push="wildberries">Wildberries</button>' +
+              '<button type="button" class="wh-btn wh-btn-sm" data-desc-push="ozon">Ozon</button>' +
+              '<button type="button" class="wh-btn wh-btn-sm" data-desc-push="yandex">Яндекс Маркет</button>' +
+              '<button type="button" class="wh-btn wh-btn-sm wh-btn-primary" data-desc-push="all">На все</button>' +
+              "</div></div>"
+            : "") +
+          "</div>" +
           '<div><label>Группа</label><select id="whPrGroup" data-prev="' + esc(p.group_id || "") + '">' + buildSelectOptions(meta.groups, p.group_id) + "</select></div>" +
           '<div><label>Страна</label><input type="text" id="whPrCountry" value="' + esc(p.country) + '" /></div>' +
           '<div><label>Артикул</label><input type="text" id="whPrSku" value="' + esc(p.sku) + '" /></div>' +
@@ -1317,6 +1329,9 @@
           '<label><input type="checkbox" id="whPrHasShelfLife"' +
           (p.has_shelf_life ? " checked" : "") +
           ' /> Имеет срок годности</label>' +
+          '<label><input type="checkbox" id="whPrFlammable"' +
+          (p.flammable ? " checked" : "") +
+          ' /> Горючее</label>' +
           "</div>" +
           '<div class="wh-form-row" id="whPrShelfLifeYearsRow">' +
           '<div><label>Срок годности, лет</label><input type="number" id="whPrShelfLifeYears" min="1" step="1" value="' +
@@ -1438,6 +1453,14 @@
         }
         fitProductDesc();
         descEl.addEventListener("input", fitProductDesc);
+        var pushBox = root.querySelector("#whPrDescPush");
+        if (pushBox) {
+          pushBox.addEventListener("click", function (e) {
+            var btn = e.target.closest("[data-desc-push]");
+            if (!btn || !pushBox.contains(btn)) return;
+            pushProductDescription(root, productId, p.sku, btn.getAttribute("data-desc-push"));
+          });
+        }
         root.querySelector("#whCatSave").addEventListener("click", function () {
           saveProduct(root, productId);
         });
@@ -1600,6 +1623,7 @@
       volume: root.querySelector("#whPrVolume").value.trim(),
       marking_type_id: root.querySelector("#whPrMarking").value || null,
       has_shelf_life: !!(root.querySelector("#whPrHasShelfLife") && root.querySelector("#whPrHasShelfLife").checked),
+      flammable: !!(root.querySelector("#whPrFlammable") && root.querySelector("#whPrFlammable").checked),
       shelf_life_years: parseInt((root.querySelector("#whPrShelfLifeYears") || {}).value || "0", 10) || 0,
       barcodes: barcodes,
       gtins: gtins,
@@ -1614,6 +1638,54 @@
         };
       }),
     };
+  }
+
+  function pushProductDescription(root, productId, savedSku, target) {
+    var msg = root.querySelector("#whCatFormMsg");
+    msg.textContent = "";
+    msg.className = "wh-msg";
+    var skuNow = root.querySelector("#whPrSku").value.trim();
+    if (skuNow !== String(savedSku || "").trim()) {
+      msg.className = "wh-msg wh-msg-error";
+      msg.textContent = "Сначала сохраните карточку: артикул изменён.";
+      return;
+    }
+    var description = root.querySelector("#whPrDesc").value.trim();
+    if (!description) {
+      msg.className = "wh-msg wh-msg-error";
+      msg.textContent = "Описание пустое.";
+      return;
+    }
+    var marketplaces = target === "all" ? ["wildberries", "ozon", "yandex"] : [target];
+    var buttons = root.querySelectorAll("#whPrDescPush button");
+    buttons.forEach(function (button) {
+      button.disabled = true;
+    });
+    msg.textContent = "Отправка описания…";
+    fetchJson("/api/warehouse/catalog/products/" + productId + "/description/push", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ marketplaces: marketplaces, description: description }),
+    })
+      .then(function (data) {
+        var lines = (data.results || []).map(function (item) {
+          return (item.title || item.marketplace) + ": " + (item.detail || (item.ok ? "готово" : "ошибка"));
+        });
+        var failed = (data.results || []).some(function (item) {
+          return !item.ok;
+        });
+        msg.className = failed ? "wh-msg wh-msg-error" : "wh-msg wh-msg-ok";
+        msg.textContent = lines.join(" · ");
+      })
+      .catch(function (err) {
+        msg.className = "wh-msg wh-msg-error";
+        msg.textContent = err.message || "Не удалось отправить описание";
+      })
+      .then(function () {
+        buttons.forEach(function (button) {
+          button.disabled = false;
+        });
+      });
   }
 
   function saveProduct(root, productId) {

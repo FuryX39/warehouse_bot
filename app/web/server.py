@@ -120,6 +120,8 @@ from app.web.warehouse_stock_sync_routes import register_warehouse_stock_sync_ro
 from app.ozon_fbo_supply_repository import OzonFboSupplyRepository
 from app.web.warehouse_ozon_fbo_routes import register_warehouse_ozon_fbo_routes
 from app.adapters.ozon import OzonAdapter
+from app.adapters.wildberries import WildberriesAdapter
+from app.adapters.yandex_market import YandexMarketAdapter
 from app.web.warehouse_admin_routes import register_warehouse_admin_routes
 from app.web.warehouse_route_sheets_routes import register_warehouse_route_sheets_routes
 from app.web.warehouse_repricer_routes import register_warehouse_repricer_routes
@@ -625,7 +627,24 @@ def create_dashboard_app(
     register_warehouse_crm_routes(app, crm_repo, require_warehouse_user)
     register_warehouse_storage_routes(app, storage_repo, require_warehouse_user)
     register_warehouse_barcode_print_routes(app, require_warehouse_user)
-    register_warehouse_catalog_routes(app, catalog_repo, require_warehouse_user, stock_repo, crm_repo)
+    register_warehouse_catalog_routes(
+        app,
+        catalog_repo,
+        require_warehouse_user,
+        stock_repo,
+        crm_repo,
+        marketplace_adapters={
+            "wildberries": next(
+                (adapter for adapter in coordinator.adapters if isinstance(adapter, WildberriesAdapter)),
+                None,
+            ),
+            "ozon": ozon_adapter,
+            "yandex": next(
+                (adapter for adapter in coordinator.adapters if isinstance(adapter, YandexMarketAdapter)),
+                None,
+            ),
+        },
+    )
     register_warehouse_marking_routes(
         app, catalog_repo, require_warehouse_user, packing_repo
     )

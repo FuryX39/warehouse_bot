@@ -1156,6 +1156,20 @@ body.wh-body {
   font-size: 0.9rem;
 }
 
+.wh-desc-push {
+  margin-top: 0.45rem;
+}
+
+.wh-desc-push .wh-muted {
+  margin: 0 0 0.4rem;
+}
+
+.wh-desc-push-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .wh-form-row textarea.wh-product-desc {
   width: 100%;
   min-height: 7.5rem;

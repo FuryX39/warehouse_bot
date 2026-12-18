@@ -527,3 +527,85 @@ class YandexMarketAdapter(MarketplaceAdapter):
             return None
         logger.warning("Yandex order %s unknown status=%s sub=%s", pid, status, substatus)
         return None
+
+    def update_offer_description(self, offer_id: str, description: str) -> str:
+        """Меняет описание товара в кабинете. Остальные поля карточки не передаются и не стираются."""
+        offer = str(offer_id or "").strip()
+        if not offer:
+            raise ValueError("У товара нет артикула")
+        if not self.is_configured():
+            raise ValueError("Яндекс Маркет не настроен")
+        business_id = self.fetch_business_id()
+        if not business_id:
+            raise ValueError("Не удалось определить кабинет Яндекс Маркета")
+        try:
+            listed = requests.post(
+                f"{self.base_url}/v2/businesses/{business_id}/offer-mappings",
+                headers=self._headers(),
+                json={"offerIds": [offer]},
+                params={"limit": 10},
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            raise ValueError(f"Яндекс Маркет: {exc}") from exc
+        if not listed.ok:
+            detail = (listed.text or "").strip()[:500] or listed.reason
+            raise ValueError(f"Яндекс Маркет: {listed.status_code} {detail}")
+        listed_body = listed.json() or {}
+        rows = ((listed_body.get("result") or {}).get("offerMappings")) or listed_body.get("offerMappings") or []
+        found = False
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            item = row.get("offer") if isinstance(row.get("offer"), dict) else {}
+            offer_id = str(item.get("offerId") or row.get("offerId") or "").strip()
+            if offer_id.casefold() == offer.casefold():
+                found = True
+                break
+        if not found:
+            raise ValueError(f"Карточка Яндекс Маркета с артикулом {offer} не найдена")
+        try:
+            response = requests.post(
+                f"{self.base_url}/v2/businesses/{business_id}/offer-mappings/update",
+                headers=self._headers(),
+                json={"offerMappings": [{"offer": {"offerId": offer, "description": description}}]},
+                timeout=60,
+            )
+        except requests.RequestException as exc:
+            raise ValueError(f"Яндекс Маркет: {exc}") from exc
+        body_text = (response.text or "").strip()
+        try:
+            body = response.json() if response.content else {}
+        except Exception:
+            body = {}
+        if not response.ok:
+            detail = body_text[:500] if body_text else response.reason
+            raise ValueError(f"Яндекс Маркет: {response.status_code} {detail}")
+        if not isinstance(body, dict):
+            body = {}
+        if str(body.get("status") or "").upper() == "ERROR" or body.get("errors"):
+            raise ValueError(_yandex_update_error(body) or "Яндекс Маркет не принял описание")
+        return "Описание обновлено. На витрине появится в течение нескольких минут"
+
+
+def _yandex_update_error(body: dict) -> str:
+    parts: list[str] = []
+    for row in body.get("results") or []:
+        if not isinstance(row, dict):
+            continue
+        offer = str(row.get("offerId") or "").strip()
+        for err in row.get("errors") or []:
+            if isinstance(err, dict):
+                text = str(err.get("message") or err.get("code") or "").strip()
+            else:
+                text = str(err).strip()
+            if text:
+                parts.append(f"{offer}: {text}" if offer else text)
+    for err in body.get("errors") or []:
+        if isinstance(err, dict):
+            text = str(err.get("message") or err.get("code") or "").strip()
+        else:
+            text = str(err).strip()
+        if text:
+            parts.append(text)
+    return "; ".join(parts)[:500]

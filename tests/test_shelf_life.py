@@ -80,6 +80,32 @@ def test_catalog_ignores_years_when_checkbox_off(db_url: str) -> None:
     assert repo.shelf_life_by_product_ids([product.id])[product.id] == (False, 0)
 
 
+def test_catalog_flammable_is_optional_and_sticky(db_url: str) -> None:
+    repo = _repo(db_url)
+    product = repo.create_product(
+        {
+            "name": "SPRAY",
+            "sku": "FL-1",
+            "code": "00301",
+            "is_kit": False,
+            "flammable": True,
+            "components": [],
+        }
+    )
+    assert product.flammable is True
+    assert repo.product_to_dict(product)["flammable"] is True
+    kept = repo.update_product(
+        product.id,
+        {"name": "SPRAY", "sku": "FL-1", "code": "00301", "is_kit": False},
+    )
+    assert kept is not None and kept.flammable is True
+    cleared = repo.update_product(
+        product.id,
+        {"name": "SPRAY", "sku": "FL-1", "code": "00301", "is_kit": False, "flammable": False},
+    )
+    assert cleared is not None and cleared.flammable is False
+
+
 def test_add_calendar_years_keeps_date() -> None:
     from app.shelf_life import add_calendar_years
 
